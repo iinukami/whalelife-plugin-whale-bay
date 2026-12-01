@@ -10,9 +10,12 @@ const id = 'whale-bay-shops';
 const title = '鲸湾商街';
 const base = '/plugins/games/' + id + '/';
 const assets = [
+  ['table.js', 'text/javascript; charset=utf-8'],
+  ['table.css', 'text/css; charset=utf-8'],
+  ['sound.js', 'text/javascript; charset=utf-8'],
   ['board.js', 'text/javascript; charset=utf-8'],
   ['board.css', 'text/css; charset=utf-8'],
-  ['harbour.webp', 'image/webp'],
+  ['harbour-atlas.webp', 'image/webp'],
 ] as const;
 
 export async function apply(ctx: any) {
@@ -27,12 +30,25 @@ export async function apply(ctx: any) {
     seating: { inviteWhale: { default: false },
       botCount: { min: 0, max: maxBots, defaultWithWhale: 0, defaultWithoutWhale: 1 } },
   }, { newGame, view, act, bot }, ctx.signal);
-  const page = await games.getTablePage(id);
+  const page = await readFile(new URL('./web/table.html', import.meta.url));
+  const sharedTable = await games.getTablePage(id);
+  const preview = view(newGame({ inviteWhale: false, botCount: 0 }, 1));
+  const previewBody = JSON.stringify({ ...preview, startingCash: preview.players[0].cash, players: [], rankings: [], actions: [], soloTarget: null });
   ctx.web.page(base + 'table', (_req: any, res: any) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.end(page);
   }, { title, navigation: true, settings: true });
+  ctx.web.page(base + 'preview.json', (_req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.end(previewBody);
+  });
+  ctx.web.page(base + 'standard', (_req: any, res: any) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.end(sharedTable);
+  });
   for (const { name, mime, body } of files) {
     ctx.web.page(base + name, (_req: any, res: any) => {
       res.setHeader('Content-Type', mime);

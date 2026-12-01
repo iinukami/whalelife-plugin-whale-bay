@@ -1,0 +1,487 @@
+/*! Copyright (c) 2026 iinukami and contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+ */
+import { renderBoard, renderPlayers, renderRanking } from './board.js';
+import { attachSound } from './sound.js';
+
+const gameId = document.documentElement.dataset.game;
+const api = '/plugins/games/api';
+const byId = id => document.getElementById(id);
+const dialog = byId('desk-dialog');
+const dialogBody = byId('dialog-body');
+const setup = byId('setup');
+const playing = byId('playing');
+const start = byId('start');
+const bots = byId('bot-count');
+const invite = byId('invite-whale');
+const context = byId('context-mode');
+const gameBoard = byId('game-board');
+const details = byId('tile-details');
+let state;
+let preview;
+let sequence = 0;
+let busy = false;
+let pollTimer;
+let pollCycle = 0;
+let boardKey = '';
+let rosterKey = '';
+let actionKey = '';
+let controlsKey = '';
+let botChoice = false;
+let contextChoice = false;
+let dialogKind;
+let logKey = '';
+let chatAttempt;
+let lastMatchId;
+let movingMatchId = null;
+let separateWindow;
+let windowCheck;
+let resumeQuietly = false;
+const isSeparate = new URLSearchParams(location.search).get('window') === 'independent';
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, className, handler) {
+  const node = element('button', label, className);
+  node.type = 'button';
+  node.addEventListener('click', handler);
+  return node;
+}
+
+function notice(message) {
+  textIfChanged(byId('notice'), message);
+  byId('notice').hidden = !message;
+}
+
+function textIfChanged(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+const ownMatch = () => state?.active?.gameId === gameId ? state.active : null;
+const gameInfo = () => state?.games.find(game => game.id === gameId);
+const fullySettled = match => match.finished && (match.contextMode === 'off' || match.keepReflection === false ||
+  ['stopped', 'saved'].includes(match.reflectionStatus));
+
+async function json(url, command) {
+  const options = { cache: 'no-store', credentials: 'same-origin' };
+  if (command) Object.assign(options, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command),
+  });
+  const result = await fetch(url, options);
+  const data = await result.json();
+  if (!result.ok) throw Error(data.error || '无法连接游戏桌');
+  return data;
+}
+
+function setWindowMode(maximized) {
+  document.body.classList.toggle('maximized', maximized);
+  byId('maximize').setAttribute('aria-pressed', String(maximized));
+  byId('restore').setAttribute('aria-pressed', String(!maximized));
+}
+
+function resumeWindow() {
+  if (!separateWindow) return;
+  separateWindow = null;
+  clearInterval(windowCheck);
+  document.querySelector('.workspace').inert = false;
+  byId('detached-note').hidden = true;
+  resumeQuietly = true;
+  boardKey = '';
+  void poll();
+}
+
+function openSeparateWindow() {
+  if (separateWindow?.closed) resumeWindow();
+  if (separateWindow && !separateWindow.closed) {
+    separateWindow.focus();
+    return;
+  }
+  const url = new URL(location.href);
+  url.searchParams.set('window', 'independent');
+  const width = Math.min(1660, Math.round(screen.availWidth * .92));
+  const height = Math.min(1100, Math.round(screen.availHeight * .88));
+  const left = Math.round((screen.availLeft || 0) + (screen.availWidth - width) / 2);
+  const top = Math.round((screen.availTop || 0) + (screen.availHeight - height) / 2);
+  try {
+    separateWindow = window.open(url.href, 'WhaleBayShops', 'popup=yes,resizable=yes,scrollbars=yes,width=' + width +
+      ',height=' + height + ',left=' + left + ',top=' + top);
+  } catch { separateWindow = null; }
+  if (!separateWindow || separateWindow.closed) {
+    separateWindow = null;
+    notice('浏览器未打开独立窗口，可以继续在这里游玩。');
+    return;
+  }
+  ++pollCycle;
+  ++sequence;
+  clearTimeout(pollTimer);
+  const match = ownMatch();
+  if (match) renderBoard({ match, board:gameBoard, details, live:false });
+  document.querySelector('.workspace').inert = true;
+  byId('detached-note').hidden = false;
+  notice('');
+  clearInterval(windowCheck);
+  windowCheck = setInterval(() => { if (separateWindow?.closed) resumeWindow(); }, 500);
+  separateWindow.focus();
+}
+
+function installWindow() {
+  // The platform registers game entries inside a fixed-height iframe. The game occupies
+  // its own same-origin top-level page, so window controls never manipulate the host UI.
+  if (window.top !== window) {
+    byId('frame-link').hidden = false;
+    if (document.referrer && new URL(document.referrer).origin === location.origin) {
+      try { window.top.location.replace(location.href); } catch { /* The explicit link also works after a user gesture. */ }
+    }
+  }
+  byId('maximize').addEventListener('click', () => {
+    setWindowMode(true);
+    if (!document.fullscreenElement && document.fullscreenEnabled) {
+      document.documentElement.requestFullscreen?.().catch(() => { /* The page-sized window remains available. */ });
+    }
+  });
+  byId('restore').addEventListener('click', () => {
+    setWindowMode(false);
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  });
+  byId('detach').hidden = isSeparate;
+  byId('detach').addEventListener('click', openSeparateWindow);
+  byId('resume-here').addEventListener('click', () => {
+    separateWindow?.close();
+    resumeWindow();
+  });
+  window.addEventListener('focus', () => { if (separateWindow?.closed) resumeWindow(); });
+  window.addEventListener('message', event => {
+    if (event.origin === location.origin && separateWindow && event.source === separateWindow &&
+        event.data === 'whale-bay:leaving-window') resumeWindow();
+  });
+  if (isSeparate) document.querySelector('.home-link').addEventListener('click', () => {
+    window.opener?.postMessage('whale-bay:leaving-window', location.origin);
+  });
+  gameBoard.addEventListener('whale-bay:sound', event => {
+    if (separateWindow && !separateWindow.closed) event.stopPropagation();
+  });
+  document.addEventListener('fullscreenchange', () => setWindowMode(Boolean(document.fullscreenElement)));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !dialog.open && !document.fullscreenElement) setWindowMode(false);
+  });
+  attachSound(byId('sound-button'));
+}
+
+function updateSetup() {
+  const info = gameInfo();
+  const limits = info?.seating?.botCount;
+  const blocked = state?.active && !fullySettled(state.active) && state.active.gameId !== gameId;
+  const key = JSON.stringify(limits);
+  if (key !== controlsKey && limits) {
+    controlsKey = key;
+    const options = [];
+    for (let value = limits.min; value <= limits.max; value++) options.push(new Option(value + ' 位', String(value)));
+    bots.replaceChildren(...options);
+  }
+  if (limits && !botChoice) bots.value = String(invite.checked ? limits.defaultWithWhale : limits.defaultWithoutWhale);
+  if (!contextChoice && state?.settings) context.value = state.settings.contextMode || (state.settings.keepReflection === false ? 'off' : 'summary');
+  byId('context-field').hidden = !invite.checked;
+  bots.disabled = busy || !limits;
+  invite.disabled = busy || !info;
+  context.disabled = busy;
+  byId('occupied').hidden = !blocked && Boolean(info || !state);
+  byId('occupied').textContent = blocked ? '当前桌由《' + state.active.title + '》占用。' : !info ? '游戏暂未启用。' : '';
+  start.disabled = busy || !info || Boolean(state.busy || blocked || (state.active && !fullySettled(state.active)));
+}
+
+function drawMap(match, isPreview) {
+  const key = [match.id, match.version, match.view.seq, match.view.lastEvent?.seq].join('/');
+  if (key === boardKey) return;
+  // Historical 0.3.1 states have the same plots and no route metadata.
+  const display = !match.view.routes && preview?.routes
+    ? { ...match, view: { ...match.view, routes: preview.routes } } : match;
+  renderBoard({ match: display, board: gameBoard, details, preview: isPreview, live: !isPreview && !separateWindow && !resumeQuietly });
+  boardKey = key;
+}
+
+function showSetup() {
+  playing.hidden = true;
+  setup.hidden = false;
+  textIfChanged(byId('map-mode'), '开局预览');
+  if (preview) drawMap({ id:'preview', preview:true, view:preview }, true);
+  updateSetup();
+}
+
+function renderActions(match) {
+  const view = match.view;
+  const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
+  if (movingMatchId === match.id) {
+    if (actionKey !== 'moving') {
+      actionKey = 'moving';
+      byId('actions').replaceChildren();
+      byId('settlement').hidden = true;
+    }
+    return;
+  }
+  const key = JSON.stringify([match.id, match.version, match.finished, match.reflectionStatus, mine, busy, state.busy, state.error]);
+  if (key === actionKey) return;
+  actionKey = key;
+  const actions = byId('actions');
+  actions.replaceChildren();
+  if (mine && !match.finished) {
+    for (const [i, choice] of view.actions.entries()) {
+      const control = button(choice.label, i ? 'secondary' : 'primary', () =>
+        send({ op:'action', id:match.id, version:match.version, action:choice.id }));
+      control.dataset.action = choice.id;
+      control.disabled = busy || state.busy;
+      actions.append(control);
+    }
+  }
+  if (state.error) {
+    const retry = button('重试', 'secondary', () => send({ op:'retry', id:match.id }));
+    retry.disabled = busy || state.busy;
+    actions.append(element('p', state.error, 'message'), retry);
+    if (match.finished && match.contextMode !== 'off' && ['pending','writing'].includes(match.reflectionStatus)) {
+      const skip = button('停止局后写入', 'secondary', () => send({ op:'skipReflection', id:match.id }));
+      skip.disabled = busy || state.busy;
+      actions.append(skip);
+    }
+  }
+  const settlement = byId('settlement');
+  settlement.hidden = !match.finished;
+  settlement.replaceChildren();
+  if (match.finished) {
+    renderRanking({ match, root:settlement });
+    if (match.reflection) settlement.append(element('p', match.reflection, 'message'));
+    if (!fullySettled(match)) settlement.append(element('p', '正在处理本局的会话记录。', 'message'));
+    else {
+      const again = button('再开一桌', 'primary full', () => {
+        dialogKind = 'setup';
+        showDialog('再开一桌');
+        dialogBody.append(byId('start-form'));
+        updateSetup();
+        start.focus();
+      });
+      again.disabled = busy || state.busy;
+      settlement.append(again);
+    }
+  }
+}
+
+function presentTurn(match) {
+  if (movingMatchId === match.id) {
+    textIfChanged(byId('turn-label'), '正在走棋');
+    textIfChanged(byId('turn-copy'), '等待棋盘上的行动结束…');
+    renderActions(match);
+    return;
+  }
+  const { view } = match, current = view.players[view.current];
+  textIfChanged(byId('map-mode'), match.finished ? '已打烊' : '营业中');
+  textIfChanged(byId('turn-round'), '第 ' + view.round + ' / ' + view.rounds + ' 轮' + (view.phase === 'event' ? '　·　港湾事件' : ''));
+  const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
+  const phases = { roll:'轮到你掷骰', route:'选择路线', buy:'要开这家店吗？', upgrade:'要扩建店铺吗？', event:view.lastEvent?.title || '街头抉择' };
+  textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
+  textIfChanged(byId('turn-copy'), view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '');
+  const roster = JSON.stringify([match.id, view.players, view.current, match.finished]);
+  if (roster !== rosterKey) {
+    renderPlayers({ match, root:byId('players') });
+    rosterKey = roster;
+  }
+  renderActions(match);
+}
+
+function renderGame(match) {
+  setup.hidden = true;
+  playing.hidden = false;
+  drawMap(match, false);
+  presentTurn(match);
+}
+
+gameBoard.addEventListener('whale-bay:motion', event => {
+  const match = ownMatch();
+  if (!match || event.detail?.matchId !== match.id) return;
+  movingMatchId = event.detail.active && !document.hidden ? match.id : null;
+  presentTurn(match);
+});
+
+function render() {
+  const match = ownMatch();
+  if (match?.id !== lastMatchId) {
+    if (dialog.open) dialog.close();
+    lastMatchId = match?.id;
+    movingMatchId = null;
+    chatAttempt = null;
+  }
+  if (match) renderGame(match);
+  else showSetup();
+  if (dialog.open && dialogKind === 'events' && match) updateNotes(match);
+  if (dialog.open && dialogKind === 'setup') updateSetup();
+}
+
+async function refresh() {
+  if (separateWindow) return;
+  const request = ++sequence;
+  const latest = await json(api);
+  if (request !== sequence) return;
+  state = latest;
+  render();
+  resumeQuietly = false;
+}
+
+async function send(command) {
+  if (busy || (command.op === 'action' && command.id === movingMatchId)) return false;
+  busy = true;
+  ++sequence;
+  notice('');
+  render();
+  let ok = false;
+  try {
+    await json(api, command);
+    ok = true;
+    if (command.op === 'start' && dialog.open) dialog.close();
+  } catch (error) { notice(error.message); }
+  finally {
+    busy = false;
+    try { await refresh(); } catch (error) { notice(error.message); render(); }
+  }
+  return ok;
+}
+
+function showDialog(title) {
+  dialogBody.replaceChildren();
+  byId('dialog-heading').textContent = title;
+  if (!dialog.open) dialog.showModal();
+}
+
+function openStandard(title, path) {
+  dialogKind = 'shared';
+  showDialog(title);
+  const frame = element('iframe', null, 'shared-tool');
+  frame.title = title;
+  frame.src = path;
+  dialogBody.append(frame);
+}
+
+function showHistory() {
+  dialogKind = 'history';
+  showDialog('对局记录');
+  const history = state?.history.filter(item => item.gameId === gameId) || [];
+  if (!history.length) dialogBody.append(element('p', '这段会话还没有《鲸湾商街》的对局。'));
+  for (const record of history) {
+    const time = new Date(record.startedAt).toLocaleString('zh-CN', { dateStyle:'medium', timeStyle:'short' });
+    const row = button(time, 'history-item', () => openStandard('对局复盘', '/plugins/games/table?replay=' + encodeURIComponent(record.id)));
+    row.append(element('small', record.finished ? '已结算　→' : '进行中　→'));
+    dialogBody.append(row);
+  }
+}
+
+function updateNotes(match) {
+  const key = JSON.stringify([match.id, match.events.length, match.events.at(-1)?.seq, match.finished, busy]);
+  if (key === logKey) return;
+  logKey = key;
+  const list = byId('notes');
+  if (!list) return;
+  const rows = match.events.slice(-30).reverse().map(event => {
+    const row = element('li');
+    row.append(element('small', '第 ' + event.round + ' 轮'));
+    if (event.kind === 'chat') row.append(element('strong', match.view.players[event.seat]?.name || '同桌'));
+    row.append(document.createTextNode(event.text));
+    return row;
+  });
+  list.replaceChildren(...rows);
+  byId('chat-compose').hidden = match.finished;
+  byId('chat-submit').disabled = busy;
+}
+
+function showEvents() {
+  const match = ownMatch();
+  if (!match) return;
+  dialogKind = 'events';
+  showDialog('桌聊与动态');
+  const compose = element('form', null, 'chat-form');
+  compose.id = 'chat-compose';
+  const input = document.createElement('textarea');
+  input.rows = 2;
+  input.maxLength = 2000;
+  input.required = true;
+  input.placeholder = '和同桌玩家聊聊…';
+  input.setAttribute('aria-label', '本桌公开消息');
+  const submit = element('button', '发送', 'primary');
+  submit.type = 'submit';
+  submit.id = 'chat-submit';
+  compose.append(input, submit);
+  compose.addEventListener('submit', async e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || busy || ownMatch()?.id !== match.id) return;
+    if (chatAttempt?.text !== text) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      chatAttempt = { text, requestId:Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') };
+    }
+    const sent = await send({ op:'chat', id:match.id, ...chatAttempt });
+    if (sent && input.value.trim() === text) { input.value = ''; chatAttempt = null; }
+  });
+  const tool = button('完整桌聊与语音工具', 'tool-link secondary', () => openStandard('完整桌聊与语音工具', './standard#chat-form'));
+  const notes = element('ol', null, 'notes');
+  notes.id = 'notes';
+  dialogBody.append(compose, tool, notes);
+  logKey = '';
+  updateNotes(match);
+}
+
+byId('close-dialog').addEventListener('click', () => dialog.close());
+dialog.addEventListener('close', () => {
+  // A new table uses the same seating controls as the first one.
+  if (dialogBody.contains(byId('start-form'))) setup.insertBefore(byId('start-form'), byId('occupied'));
+  dialogBody.replaceChildren();
+  dialogKind = null;
+});
+byId('rules-button').addEventListener('click', () => {
+  dialogKind = 'rules';
+  showDialog('玩法');
+  dialogBody.append(element('p', ownMatch()?.view.rules || preview?.rules || '正在读取游戏规则…'));
+});
+byId('history-button').addEventListener('click', showHistory);
+byId('events-button').addEventListener('click', showEvents);
+invite.addEventListener('change', updateSetup);
+bots.addEventListener('change', () => { botChoice = true; });
+context.addEventListener('change', () => { contextChoice = true; });
+byId('start-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (start.disabled) return;
+  const command = { op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } };
+  if (invite.checked) command.contextMode = context.value;
+  void send(command);
+});
+
+async function poll() {
+  const cycle = ++pollCycle;
+  clearTimeout(pollTimer);
+  if (!document.hidden && !busy && !separateWindow) {
+    try { await refresh(); }
+    catch (error) { notice(error.message); }
+  }
+  if (cycle === pollCycle && !separateWindow) pollTimer = setTimeout(poll, state?.busy ? 450 : 1450);
+}
+
+installWindow();
+json('./preview.json').then(value => {
+  preview = value;
+  byId('site-count').textContent = value.board.length + ' 站';
+  byId('round-count').textContent = value.rounds + ' 轮';
+  byId('starting-cash').textContent = value.startingCash + ' 贝币';
+  boardKey = '';
+  render();
+}).catch(error => notice(error.message));
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) poll();
+  else {
+    ++pollCycle;
+    clearTimeout(pollTimer);
+    movingMatchId = null;
+  }
+});
+window.addEventListener('pageshow', event => { if (event.persisted) poll(); });
+window.addEventListener('pagehide', () => { ++pollCycle; clearTimeout(pollTimer); });
+poll();

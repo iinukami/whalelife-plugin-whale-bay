@@ -45,11 +45,26 @@ export const pierIncomePerLevel = 8;
 export const baseMarketIncome = 18;
 export const marketIncomePerLevel = 10;
 
+// A shortcut consumes one die step. Only physically passing the pier pays its income.
+export const routes = [
+  { id: 'ferry', name: '横湾渡船', from: 6, to: 15, fare: 18, parity: 1 },
+  { id: 'bridge', name: '潮门栈桥', from: 18, to: 4, fare: 12, parity: 0 },
+];
+
 export const news = [
-  { name: '周末客轮靠港，游客买走一批伴手礼', cash: 32 },
-  { name: '渔灯节开幕，摊位的预订款到账', cash: 42 },
-  { name: '旧木箱翻新，省下本周包装费', cash: 20 },
-  { name: '邻街团购顺利交货', cash: 28 },
-  { name: '临时加固遮雨篷', cash: -24 },
-  { name: '岸边涨潮，补缴搬运费', cash: -18 },
+  { tile: 3, id: 'radio', title: '渔港点歌台', body: '电台在替赶集的船队招募摊主。可以当场领播音酬金，也可以预订下次市集的好摊位。',
+    payout: 22, offer: '预订摊位', cost: 8, bonus: 'marketBonus', amount: 70 },
+  { tile: 3, id: 'fog', title: '白雾里的汽笛', body: '你替靠港的客轮辨认进港旗号，船长把引航费装进一只铁皮盒。', cash: 32 },
+  { tile: 8, id: 'letter', title: '寄往码头的明信片', body: '海员托你转交一叠沾着海盐的明信片。可在信筒旁帮忙分拣，也可买防水封套，亲自带到码头。',
+    payout: 18, offer: '接下投递', cost: 6, bonus: 'pierBonus', amount: 58 },
+  { tile: 8, id: 'bottle', title: '海里的玻璃星星', body: '漂来的小瓶里藏着一颗旧航标灯珠，街坊为这场寻物游戏凑了奖金。', cash: 26 },
+  { tile: 12, id: 'lantern', title: '灯塔互助夜', body: '灯塔轮值簿还缺一班人。可以拿今天的值班费，或入会领取能替你付店费的互助券。',
+    payout: 18, offer: '加入互助会', cost: 5, bonus: 'rentCredit', amount: 68 },
+  { tile: 12, id: 'charts', title: '旧海图换新', body: '驿站为沿街铺面换上新潮汐表，按你经营的店数支付分发报酬。', cash: 18, perShop: 7 },
+  { tile: 15, id: 'regatta', title: '纸帆抢风赛', body: '孩子们的纸帆船在海面排成一线。守在终点可赚记时费，参赛押中风向则有奖金。',
+    payout: 16, offer: '报名押风向', cost: 12, bonus: 'race', amount: 64 },
+  { tile: 15, id: 'awning', title: '风掀帆布棚', body: '西南阵风掀起了公共候船棚，大家合出修缮费，将四角重新扎紧。', cash: -18 },
+  { tile: 20, id: 'night-market', title: '鱼灯夜游', body: '夜游船临时加开。卖完手中的灯穗便可收工，也可交订金承包下次集市的灯摊。',
+    payout: 24, offer: '承包灯摊', cost: 10, bonus: 'marketBonus', amount: 82 },
+  { tile: 20, id: 'tide', title: '潮水漫过仓门', body: '仓门前的潮水淹到了脚背，你雇了辆独轮车把纸箱运上高台。', cash: -16 },
 ];

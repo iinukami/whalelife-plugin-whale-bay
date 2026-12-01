@@ -1,0 +1,73 @@
+<!doctype html>
+<!-- Copyright (c) 2026 iinukami and contributors. SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="zh-CN" data-game="whale-bay-shops">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#153e39">
+  <title>鲸湾商街 · WhaleLife</title>
+  <link rel="stylesheet" href="./board.css">
+  <link rel="stylesheet" href="./table.css">
+  <script type="module" src="./table.js"></script>
+</head>
+<body>
+  <main class="game-window" id="game-window" aria-label="鲸湾商街游戏窗口">
+    <header class="titlebar">
+      <a class="home-link" href="/#plugin:games" target="_top" title="返回游戏大厅" aria-label="返回游戏大厅"><span aria-hidden="true">‹</span></a>
+      <span class="brand-mark" aria-hidden="true"></span>
+      <h1>鲸湾商街</h1>
+      <nav class="utilities" aria-label="游戏工具">
+        <button type="button" id="rules-button">玩法</button>
+        <button type="button" id="history-button">对局记录</button>
+      </nav>
+      <div class="window-tools" aria-label="声音与窗口">
+        <button type="button" id="sound-button" class="chrome-button" aria-label="游戏声音" title="游戏声音"><span class="sound-icon" aria-hidden="true"></span><span class="tool-label" data-sound-label>声音</span></button>
+        <button type="button" id="detach" class="chrome-button" title="打开可移动的独立游戏窗口"><span aria-hidden="true">↗</span>独立窗口</button>
+        <div class="size-buttons" role="group" aria-label="游戏窗口大小">
+          <button type="button" id="maximize" class="chrome-button" aria-pressed="false" title="最大化游戏窗口" aria-label="最大化游戏窗口"><span class="size-icon max-icon" aria-hidden="true"></span><span class="tool-label">最大化</span></button>
+          <button type="button" id="restore" class="chrome-button" aria-pressed="true" title="恢复大窗口模式" aria-label="恢复窗口化"><span class="size-icon restore-icon" aria-hidden="true"></span><span class="tool-label">窗口化</span></button>
+        </div>
+      </div>
+    </header>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <div id="detached-note" class="notice" hidden>对局已在独立窗口中打开。<button type="button" id="resume-here">回到这里</button></div>
+    <a class="frame-link" id="frame-link" href="./table" target="_top" hidden>在完整窗口中打开游戏</a>
+    <div class="workspace">
+      <section class="map-section" aria-label="港湾地图">
+        <div class="map-toolbar"><h2><span class="compass" aria-hidden="true">✥</span>港湾地图</h2><span id="map-mode">开局预览</span></div>
+        <div class="map-surface">
+          <div id="game-board" aria-label="游戏棋盘"><div class="loading-map">正在展开地图…</div></div>
+        </div>
+        <div id="tile-details" class="tile-details" aria-live="polite" hidden></div>
+      </section>
+      <aside class="controls" aria-label="游戏操作">
+        <section id="setup" class="control-panel">
+          <h2>准备开桌</h2>
+          <p class="introduction">从码头掷骰出发，挑一间小铺开张。回店扩建，让路过的客人成为你的生意。</p>
+          <dl class="facts"><div><dt>棋盘</dt><dd id="site-count">—</dd></div><div><dt>赛程</dt><dd id="round-count">—</dd></div><div><dt>本钱</dt><dd id="starting-cash">—</dd></div></dl>
+          <form id="start-form">
+            <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
+            <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
+            <label class="field" id="context-field" hidden><span>局后带回会话</span><select name="contextMode" id="context-mode"><option value="summary">总结</option><option value="full">完整对局</option><option value="off">仅留本地</option></select></label>
+            <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
+          </form>
+          <p id="occupied" class="message" hidden></p>
+        </section>
+        <section id="playing" class="control-panel" hidden>
+          <p class="turn-round" id="turn-round"></p>
+          <h2 id="turn-label">本回合</h2>
+          <p id="turn-copy" class="turn-copy" aria-live="polite"></p>
+          <div id="actions" class="action-list"></div>
+          <div id="settlement" hidden></div>
+          <div id="player-area"><h3>同桌店主</h3><div id="players"></div></div>
+          <button type="button" id="events-button" class="secondary full">桌聊与动态<span aria-hidden="true">↗</span></button>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <dialog id="desk-dialog" aria-labelledby="dialog-heading">
+    <header class="dialog-head"><h2 id="dialog-heading"></h2><button type="button" id="close-dialog" aria-label="关闭">×</button></header>
+    <div class="dialog-body" id="dialog-body"></div>
+  </dialog>
+</body>
+</html>

@@ -1,6 +1,6 @@
 {
   "name": "whalelife-plugin-whale-bay-shops",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -8,6 +8,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:host": "node --test tests/host-smoke.mjs"
+    "test:host": "node --test tests/host-smoke.mjs",
+    "test:browser": "node --test tests/browser-ui.mjs"
   }
 }

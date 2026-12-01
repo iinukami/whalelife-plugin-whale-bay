@@ -16,12 +16,18 @@ test('independent package loads, plays, survives reload, and releases its regist
     assert.deepEqual((await catalog()).games.map(game => [game.id, game.title]), [[gameId, '鲸湾商街']]);
     assert.match(await (await request(table)).text(), /data-game="whale-bay-shops"/);
     assert.equal((await request('/plugins/games/whale-bay/table')).status, 404);
-    for (const [name, mime] of [['board.js','javascript'],['board.css','text/css'],['harbour.webp','image/webp']]) {
+    for (const [name, mime] of [
+      ['table.js','javascript'],['table.css','text/css'],['board.js','javascript'],['board.css','text/css'],
+      ['sound.js','javascript'],['harbour-atlas.webp','image/webp'],
+    ]) {
       const response = await request('/plugins/games/' + gameId + '/' + name);
       assert.equal(response.status, 200);
       assert.ok(response.headers.get('content-type').includes(mime));
       assert.ok((await response.arrayBuffer()).byteLength > 0);
     }
+    const preview = await json('/plugins/games/' + gameId + '/preview.json');
+    assert.equal((preview.view ?? preview).board.length, 24);
+    assert.equal((await catalog()).active, null, '看地图预览不会开桌');
     let modelCalls = 0;
     app.llm.chat = async request => {
       const last = request.messages.at(-1);
