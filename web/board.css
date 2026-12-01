@@ -197,8 +197,6 @@
 }
 .wb-rank { color: #586a5f; font-size: .78rem }
 .wb-ledger-worth { margin-left: auto; white-space: nowrap }
-.wb-archive { margin-bottom: .4em; font-weight: 700 }
-.wb-archive-list { margin: 0; padding-left: 1.8em; columns: 2; color: #496051; font-size: .85rem }
 @media (min-width: 621px) {
   .wb-map { aspect-ratio: 1.58 }
 }

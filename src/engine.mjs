@@ -9,11 +9,11 @@ import {
 } from './board.mjs';
 import { rollDice, drawInt, walkBoard, purchaseShop, upgradeShop, shopRent, payRent, botShouldBuy } from './forge/rules.mjs';
 
-const schema = 'whale-bay/shopfront-v1';
+const schema = 'whale-bay-shops/shopfront-v1';
 const botNames = ['阿帆', '小螺', '阿礁', '星星'];
 
 function checkRules(state) {
-  if (state?.schema !== schema) throw Error('这份存档来自其他版本的鲸湾规则，请保留历史复盘并另开新桌。');
+  if (state?.schema !== schema) throw Error('这份存档不适用于鲸湾商街，请从对应游戏查看原对局。');
 }
 
 export function newGame({ inviteWhale = false, botCount = inviteWhale ? 0 : 1 } = {}, seed = randomBytes(4).readUInt32LE()) {

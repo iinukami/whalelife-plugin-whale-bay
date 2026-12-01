@@ -6,7 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { newGame, view, act, bot } from './src/engine.mjs';
 import { board, rounds, maxBots } from './src/board.mjs';
 
-const id = 'whale-bay';
+const id = 'whale-bay-shops';
+const title = '鲸湾商街';
 const base = '/plugins/games/' + id + '/';
 const assets = [
   ['board.js', 'text/javascript; charset=utf-8'],
@@ -20,7 +21,7 @@ export async function apply(ctx: any) {
     name, mime, body: await readFile(new URL('./web/' + name, import.meta.url)),
   })));
   await games.registerGame({
-    id, title: '鲸湾开店', category: '经营桌游', renderer: base + 'board.js',
+    id, title, category: '经营桌游', renderer: base + 'board.js',
     description: '从码头出发，沿街开店。再走回自己的铺子，可以添置设备，提高下一位客人的消费。',
     tags: [board.length + ' 格港湾', rounds + ' 轮', '可单人游玩'],
     seating: { inviteWhale: { default: false },
@@ -31,7 +32,7 @@ export async function apply(ctx: any) {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     res.end(page);
-  }, { title: '鲸湾开店', navigation: true, settings: true });
+  }, { title, navigation: true, settings: true });
   for (const { name, mime, body } of files) {
     ctx.web.page(base + name, (_req: any, res: any) => {
       res.setHeader('Content-Type', mime);

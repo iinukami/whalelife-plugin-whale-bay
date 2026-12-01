@@ -1,6 +1,6 @@
 # 第三方代码
 
-《鲸湾开店》的随机数、双骰、环路移动、购铺与升级结算、店费和电脑玩家的购铺决策改编自 Monopoly Forge。上游版本固定于 [828b9595da7dac4a6592064cb69bdc4cd49a3276](https://github.com/Dimitriuses/monopoly-forge/tree/828b9595da7dac4a6592064cb69bdc4cd49a3276)。Copyright (c) 2026 Dimitriuses，采用 MIT 许可证。发行包附带[原始许可证](vendor/monopoly-forge/LICENSE)。
+《鲸湾商街》的随机数、双骰、环路移动、购铺与升级结算、店费和电脑玩家的购铺决策改编自 Monopoly Forge。上游版本固定于 [828b9595da7dac4a6592064cb69bdc4cd49a3276](https://github.com/Dimitriuses/monopoly-forge/tree/828b9595da7dac4a6592064cb69bdc4cd49a3276)。Copyright (c) 2026 Dimitriuses，采用 MIT 许可证。发行包附带[原始许可证](vendor/monopoly-forge/LICENSE)。
 
 | 上游源文件 | 本地改编 |
 | --- | --- |

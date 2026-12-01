@@ -9,7 +9,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
-export const table = '/plugins/games/whale-bay/table';
+export const gameId = 'whale-bay-shops';
+export const table = '/plugins/games/' + gameId + '/table';
 export const api = '/plugins/games/api';
 
 export async function withIsolatedHost(run) {
@@ -30,12 +31,12 @@ export async function withIsolatedHost(run) {
     for (const name of ['index.ts','plugin.yaml','src','web']) {
       await cp(join(process.env.WHALELIFE_GAMES, name), join(parent, name), {recursive:true});
     }
-    const pkg = await readFile(join(repo, 'dist', 'whale-bay-' + version + '.wlpkg.gz'));
+    const pkg = await readFile(join(repo, 'dist', gameId + '-' + version + '.wlpkg.gz'));
     const sha256 = createHash('sha256').update(pkg).digest('hex');
     const cache = join(root, '.artifacts/official-packages');
     await mkdir(cache, {recursive:true});
     await writeFile(join(cache, sha256 + '.wlpkg.gz'), pkg);
-    const spec = {directory:'plugins/games/sub/whale-bay', sha256};
+    const spec = {directory:'plugins/games/sub/' + gameId, sha256};
     await installOfficialFiles(root, spec);
     assert.equal((await inspectOfficialFiles(root, spec)).state, 'installed');
     await mkdir(join(root,'config'));
@@ -47,7 +48,7 @@ export async function withIsolatedHost(run) {
       channels:{web:{persona:'test',permission:'full'}},
     }));
     app = await boot(root);
-    for (const id of ['games','games/whale-bay']) {
+    for (const id of ['games','games/' + gameId]) {
       const record = app.runtime.records.get(id);
       assert.equal(record?.status, 'active', id + ': ' + record?.error);
     }
@@ -66,7 +67,7 @@ export async function withIsolatedHost(run) {
       assert.equal(response.status, 200, JSON.stringify(result));
       return result;
     };
-    await run({app, origin, request, json});
+    await run({app, root, origin, request, json});
   } finally {
     try { await app?.close(); }
     finally {

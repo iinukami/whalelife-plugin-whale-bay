@@ -99,20 +99,8 @@ function tileButton(view, tile, index) {
   return button;
 }
 
-function legacyBoard(view, board, details) {
-  const line = element('p', 'wb-archive', '旧版对局');
-  const list = element('ol', 'wb-archive-list');
-  for (const tile of view.board || []) list.append(element('li', '', tile.name));
-  board.replaceChildren(line, list);
-  if (details) details.hidden = true;
-}
-
 export function renderBoard({ match, board, details }) {
   const view = match.view;
-  if (view.board?.length !== 24 || view.board[0].kind !== 'pier') {
-    legacyBoard(view, board, details);
-    return;
-  }
 
   const grid = element('div', 'wb-map');
   grid.setAttribute('role', 'group');

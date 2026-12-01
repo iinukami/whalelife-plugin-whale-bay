@@ -26,6 +26,7 @@ test('只有受邀的鲸鲸入座，各桌各自保存，公开局面不携带�
   assert.deepEqual(view(newGame(duel, 0)).players.map(p => p.role), ['human', 'whale']);
   const first = newGame({ inviteWhale: true, botCount: 4 }, 10);
   const other = newGame(solo, 11);
+  assert.equal(first.schema, 'whale-bay-shops/shopfront-v1');
   assert.equal(view(other).soloTarget, soloTarget);
   assert.deepEqual(view(first).players.map(p => p.role), ['human', 'whale', 'bot', 'bot', 'bot', 'bot']);
   assert.equal(view(first).board.length, 24);
@@ -117,8 +118,10 @@ test('已结束对局及不属于这版的存档不会被操作', () => {
   assert.deepEqual(ids(state), []);
   assert.throws(() => act(state, 'roll'), /不可用/);
   assert.throws(() => bot(state), /结束/);
+  const previousRelease = { ...newGame(duel, 35), schema: 'whale-bay/shopfront-v1' };
   for (const method of [view, bot, old => act(old, 'roll')]) {
-    assert.throws(() => method({ phase: 'buy', players: [] }), /历史复盘/);
+    assert.throws(() => method({ phase: 'buy', players: [] }), /不适用于鲸湾商街/);
+    assert.throws(() => method(previousRelease), /不适用于鲸湾商街/);
   }
 });
 

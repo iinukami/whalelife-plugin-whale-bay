@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync, gunzipSync } from 'node:zlib';
 
 const root = new URL('../', import.meta.url);
-const { version } = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
+const { name, version } = JSON.parse(await readFile(new URL('package.json', root), 'utf8'));
 const paths = [
   'index.ts', 'plugin.yaml', 'README.md', 'LICENSE', 'LICENSE-ADDITIONAL', 'NOTICE.md',
   'THIRD_PARTY_NOTICES.md', 'vendor/monopoly-forge/LICENSE', 'vendor/monopoly-forge/core.mjs',
@@ -17,7 +17,11 @@ const paths = [
 ];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const contents = new Map(await Promise.all(paths.map(async path => [path, await readFile(new URL(path, root))])));
-assert.equal(/^version: (\S+)$/m.exec(contents.get('plugin.yaml').toString())?.[1], version);
+const manifest = contents.get('plugin.yaml').toString();
+const id = /^id: ([a-z][a-z0-9-]*)$/m.exec(manifest)?.[1];
+assert.ok(id);
+assert.equal(name, 'whalelife-plugin-' + id);
+assert.equal(/^version: (\S+)$/m.exec(manifest)?.[1], version);
 const files = [...contents].map(([path, bytes]) => ({ path, sha256: hash(bytes) }));
 contents.set('BUILD.json', Buffer.from(JSON.stringify({ version, files }, null, 2)));
 const inventory = [...contents.keys()].sort().map(path => {
@@ -37,7 +41,7 @@ for (const item of decoded.files) {
 assert.equal(offset, plain.length);
 const dist = new URL('dist/', root);
 await mkdir(dist, { recursive: true });
-const target = fileURLToPath(new URL('whale-bay-' + version + '.wlpkg.gz', dist));
+const target = fileURLToPath(new URL(id + '-' + version + '.wlpkg.gz', dist));
 const temporary = target + '.' + randomUUID() + '.tmp';
 try {
   await writeFile(temporary, packed, { flag: 'wx' });

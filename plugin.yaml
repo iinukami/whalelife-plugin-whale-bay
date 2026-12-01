@@ -1,6 +1,6 @@
-id: whale-bay
-name: 鲸湾开店
-version: 0.3.0
+id: whale-bay-shops
+name: 鲸湾商街
+version: 0.3.1
 apiVersion: "1.0.0"
 description: 掷骰逛鲸湾，买下沿岸小铺，回店扩建，看看谁能把这条街经营得最好。
 depends: [games, web]
