@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
-import { newGame, view } from '../src/engine.mjs';
+import { act, bot, newGame, view } from '../src/engine.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -23,11 +23,28 @@ async function withinViewport(locator, label) {
     label + ' 超出视窗 ' + JSON.stringify(bounds));
 }
 
-async function previewImage(page, name) {
+async function resizeTable(page, width, height) {
+  await page.setViewportSize({width, height});
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function previewImage(target, name) {
   if (!process.env.WHALELIFE_GAME_PREVIEWS) return;
   const dir = new URL('../.artifacts/previews/', import.meta.url);
   await mkdir(dir, {recursive:true});
-  await page.screenshot({path:fileURLToPath(new URL(name + '.png', dir))});
+  await target.screenshot({path:fileURLToPath(new URL(name + '.png', dir))});
+}
+
+async function seatAtSavedTable({ app, root, json }, state, events = []) {
+  const session = await json('/api/session/current');
+  const match = {
+    id:randomUUID(), sessionId:session.id, gameId, title:'鲸湾商街', startedAt:new Date().toISOString(),
+    state, view:view(state), roles:state.players.map(player => player.role), version:1, moves:[], events,
+    seenChat:events.length, finished:false, contextMode:'off', reflectionStatus:'off', keepReflection:false,
+  };
+  await writeFile(join(root, 'plugins/games/data/matches', match.id + '.json'), JSON.stringify(match), {flag:'wx'});
+  await app.runtime.action('games', 'reload');
+  return match;
 }
 
 // Detect a real, non-silent Web Audio rendering during a roll. Do not take over audio playback.
@@ -124,6 +141,7 @@ test('从宿主进入大窗口，切换尺寸、静音及掷骰后仍在同一�
       await roll.waitFor({state:'visible'});
       const first = (await json(api)).active;
       assert.ok(first);
+      assert.ok(await page.locator('#chat-input').isVisible(), '开桌后就能发第一条消息');
       await page.evaluate(() => {
         window.__cues = [];
         document.addEventListener('whale-bay:sound', e => window.__cues.push(e.detail.cue));
@@ -154,16 +172,9 @@ test('从宿主进入大窗口，切换尺寸、静音及掷骰后仍在同一�
   }));
 
 test('真实棋盘走到渡口，搭船后揭晓事件并由玩家选择', {timeout:60000}, () =>
-  withIsolatedHost(async ({app, origin, root, json}) => {
-    const session = await json('/api/session/current');
-    const state = newGame({inviteWhale:false, botCount:0}, 2);
-    const match = {
-      id:randomUUID(), sessionId:session.id, gameId, title:'鲸湾商街', startedAt:new Date().toISOString(),
-      state, view:view(state), roles:['human'], version:1, events:[], moves:[], finished:false,
-      contextMode:'off', reflectionStatus:'off', keepReflection:false,
-    };
-    await writeFile(join(root, 'plugins/games/data/matches', match.id + '.json'), JSON.stringify(match), {flag:'wx'});
-    await app.runtime.action('games', 'reload');
+  withIsolatedHost(async host => {
+    const { origin, json } = host;
+    const match = await seatAtSavedTable(host, newGame({inviteWhale:false, botCount:0}, 2));
     const browser = await chromium.launch({headless:true, executablePath:process.env.WHALELIFE_CHROMIUM});
     try {
       const context = await browser.newContext({viewport:{width:1400,height:860}, reducedMotion:'no-preference'});
@@ -193,6 +204,128 @@ test('真实棋盘走到渡口，搭船后揭晓事件并由玩家选择', {time
       assert.equal(after.id, match.id);
       assert.equal(after.view.round, 2);
       assert.equal(after.view.players[0].cash, 318);
+    } finally {
+      await browser.close();
+    }
+  }));
+
+test('棋盘旁的桌聊可直接收发，保留草稿、阅读位置及重试回执', {timeout:60000}, () =>
+  withIsolatedHost(async host => {
+    const { app, origin, json } = host;
+    let state = newGame({inviteWhale:true, botCount:2}, 19);
+    const events = [];
+    const note = (kind, seat, round, text) => events.push({kind, seat, round, text,
+      seq:events.length + 1, at:new Date().toISOString()});
+    while (state.round < 3) {
+      const next = act(state, bot(state));
+      note('action', state.current, state.round, next.events.join(' '));
+      state = next.state;
+    }
+    const lines = ['码头见！', '来啦，我带上了海图。', '这条街开了几家店？', '沿路看看就知道啦。',
+      '看到灯塔了。', '从鱼市也能坐船过去。', '票价是多少？', '横湾渡船一趟十八贝币。'];
+    lines.forEach((line, i) => note('chat', i % 2, 2, line));
+    const match = await seatAtSavedTable(host, state, events);
+    const original = '这轮我想去渡口。';
+    const reply = '好，我在岸边等你。';
+    app.llm.chat = async request => {
+      const last = request.messages.at(-1);
+      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
+        {id:randomUUID(), name:'games_table_now', arguments:'{}'},
+      ]};
+      const { result } = JSON.parse(last.content);
+      const message = result.events.findLast(event => event.kind === 'chat' && event.seat === 0);
+      return {text:JSON.stringify({say:message.text === original ? reply : '看来能赶上下一班。'}), toolCalls:[], usage:{}};
+    };
+
+    const browser = await chromium.launch({headless:true, executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext({viewport:{width:1280,height:720}, locale:'zh-CN'});
+      assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
+      const page = await context.newPage();
+      await page.goto(origin + table);
+      const input = page.getByRole('textbox', {name:'本桌公开消息'});
+      const submit = page.locator('#chat-submit');
+      const notes = page.locator('#notes');
+      await notes.getByText(lines.at(-1), {exact:true}).waitFor();
+      await withinViewport(input, '聊天输入');
+      await withinViewport(submit, '发送');
+      const seats = page.locator('#players .wb-seat');
+      const rects = await seats.evaluateAll(cards => cards.map(card => {
+        const {x, y, width} = card.getBoundingClientRect();
+        return {x, y, width};
+      }));
+      assert.equal(rects.length, 4);
+      assert.ok(rects[0].y === rects[1].y && rects[2].y === rects[3].y && rects[2].y > rects[0].y, JSON.stringify(rects));
+      assert.ok(rects[0].x === rects[2].x && rects[1].x === rects[3].x && Math.abs(rects[0].width - rects[1].width) < 2);
+      assert.ok(await notes.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 2));
+      await notes.evaluate(el => { el.scrollTop = 0; });
+      await input.fill(original);
+      const fromPeer = '鱼市的船刚到。';
+      await json(api, {op:'chat', id:match.id, text:fromPeer, requestId:randomUUID()});
+      await notes.getByText(fromPeer, {exact:true}).waitFor({state:'attached'});
+      assert.equal(await input.inputValue(), original);
+      assert.ok(await input.evaluate(el => document.activeElement === el));
+      assert.ok(await notes.evaluate(el => el.scrollTop < 3), '新消息不打断回看');
+      await resizeTable(page, 1440, 900);
+      await resizeTable(page, 1280, 720);
+      assert.ok(await notes.evaluate(el => el.scrollTop < 3), '改变窗口大小时仍停在正在阅读的上文');
+
+      await page.locator('#rules-button').click();
+      await page.locator('#close-dialog').click();
+      await page.locator('#activity-only').click();
+      assert.equal(await notes.getByText(fromPeer, {exact:true}).count(), 0);
+      await notes.getByText(events.findLast(e => e.kind === 'action').text, {exact:true}).waitFor();
+      await page.locator('#chat-only').click();
+      assert.equal(await input.inputValue(), original);
+
+      // The host accepts the message; the browser loses only its reply. Retrying must not duplicate it.
+      const requestIds = [];
+      await page.route(origin + api, async route => {
+        const req = route.request();
+        const command = req.method() === 'POST' && req.postDataJSON();
+        if (command?.op === 'chat') {
+          requestIds.push(command.requestId);
+          if (requestIds.length === 1) {
+            assert.ok((await route.fetch()).ok());
+            return route.abort('connectionreset');
+          }
+        }
+        await route.continue();
+      });
+      await input.press('Enter');
+      await page.locator('#notice').waitFor({state:'visible'});
+      assert.equal(await input.inputValue(), original);
+      await submit.click();
+      await page.waitForFunction(() => document.querySelector('#chat-input').value === '');
+      assert.equal(requestIds.length, 2);
+      assert.ok(requestIds[0] && requestIds[0] === requestIds[1]);
+      const latest = (await json(api)).active;
+      assert.equal(latest.id, match.id);
+      assert.equal(latest.events.filter(e => e.text === original).length, 1);
+      await notes.getByText(original, {exact:true}).waitFor();
+      await notes.getByText(reply, {exact:true}).waitFor();
+
+      for (const [width, height] of [[1440,900], [1280,720], [390,844]]) {
+        await resizeTable(page, width, height);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+        await withinViewport(input, '聊天输入 ' + width);
+        await withinViewport(submit, '发送 ' + width);
+        const latestIsVisible = await notes.getByText(reply, {exact:true}).evaluate(el => {
+          const message = el.getBoundingClientRect();
+          const list = el.closest('ol').getBoundingClientRect();
+          return message.top >= list.top - 1 && message.bottom <= list.bottom + 1;
+        });
+        assert.ok(latestIsVisible, width + ' 宽下应完整显示最新消息的正文');
+        await previewImage(page, 'harbour-chat-' + width);
+        if (width === 1440) await previewImage(page.locator('.controls'), 'harbour-chat-sidebar');
+      }
+
+      await input.fill('只留在这一桌的草稿');
+      await json('/api/session/current', {create:true});
+      await json(api, {op:'start', gameId, seating:{inviteWhale:false, botCount:0}});
+      await notes.getByText(reply, {exact:true}).waitFor({state:'detached'});
+      assert.equal(await input.inputValue(), '', '新对局清空旧桌草稿');
     } finally {
       await browser.close();
     }

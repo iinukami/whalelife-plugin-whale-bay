@@ -18,6 +18,9 @@ const invite = byId('invite-whale');
 const context = byId('context-mode');
 const gameBoard = byId('game-board');
 const details = byId('tile-details');
+const notes = byId('notes');
+const chatInput = byId('chat-input');
+const chatSubmit = byId('chat-submit');
 let state;
 let preview;
 let sequence = 0;
@@ -31,7 +34,11 @@ let controlsKey = '';
 let botChoice = false;
 let contextChoice = false;
 let dialogKind;
-let logKey = '';
+let noteFilter = 'chat';
+let processedEvents = 0;
+let followNotes = true;
+let notesWidth = 0;
+let notesHeight = 0;
 let chatAttempt;
 let lastMatchId;
 let movingMatchId = null;
@@ -296,6 +303,7 @@ function renderGame(match) {
   playing.hidden = false;
   drawMap(match, false);
   presentTurn(match);
+  updateNotes(match);
 }
 
 gameBoard.addEventListener('whale-bay:motion', event => {
@@ -312,10 +320,11 @@ function render() {
     lastMatchId = match?.id;
     movingMatchId = null;
     chatAttempt = null;
+    chatInput.value = '';
+    resetNotes('chat');
   }
   if (match) renderGame(match);
   else showSetup();
-  if (dialog.open && dialogKind === 'events' && match) updateNotes(match);
   if (dialog.open && dialogKind === 'setup') updateSetup();
 }
 
@@ -376,58 +385,97 @@ function showHistory() {
   }
 }
 
-function updateNotes(match) {
-  const key = JSON.stringify([match.id, match.events.length, match.events.at(-1)?.seq, match.finished, busy]);
-  if (key === logKey) return;
-  logKey = key;
-  const list = byId('notes');
-  if (!list) return;
-  const rows = match.events.slice(-30).reverse().map(event => {
-    const row = element('li');
-    row.append(element('small', '第 ' + event.round + ' 轮'));
-    if (event.kind === 'chat') row.append(element('strong', match.view.players[event.seat]?.name || '同桌'));
-    row.append(document.createTextNode(event.text));
-    return row;
-  });
-  list.replaceChildren(...rows);
-  byId('chat-compose').hidden = match.finished;
-  byId('chat-submit').disabled = busy;
+function resetNotes(filter) {
+  noteFilter = filter;
+  processedEvents = 0;
+  followNotes = true;
+  notes.replaceChildren();
+  notes.setAttribute('aria-label', filter === 'chat' ? '桌聊消息' : '对局动态');
+  byId('chat-only').setAttribute('aria-pressed', String(filter === 'chat'));
+  byId('activity-only').setAttribute('aria-pressed', String(filter === 'activity'));
 }
 
-function showEvents() {
+function showNotes(filter) {
   const match = ownMatch();
-  if (!match) return;
-  dialogKind = 'events';
-  showDialog('桌聊与动态');
-  const compose = element('form', null, 'chat-form');
-  compose.id = 'chat-compose';
-  const input = document.createElement('textarea');
-  input.rows = 2;
-  input.maxLength = 2000;
-  input.required = true;
-  input.placeholder = '和同桌玩家聊聊…';
-  input.setAttribute('aria-label', '本桌公开消息');
-  const submit = element('button', '发送', 'primary');
-  submit.type = 'submit';
-  submit.id = 'chat-submit';
-  compose.append(input, submit);
-  compose.addEventListener('submit', async e => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text || busy || ownMatch()?.id !== match.id) return;
-    if (chatAttempt?.text !== text) {
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      chatAttempt = { text, requestId:Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') };
-    }
-    const sent = await send({ op:'chat', id:match.id, ...chatAttempt });
-    if (sent && input.value.trim() === text) { input.value = ''; chatAttempt = null; }
-  });
-  const tool = button('完整桌聊与语音工具', 'tool-link secondary', () => openStandard('完整桌聊与语音工具', './standard#chat-form'));
-  const notes = element('ol', null, 'notes');
-  notes.id = 'notes';
-  dialogBody.append(compose, tool, notes);
-  logKey = '';
+  if (!match || filter === noteFilter) return;
+  resetNotes(filter);
   updateNotes(match);
+}
+
+function noteRow(match, event) {
+  const chat = event.kind === 'chat';
+  const row = element('li', null, chat ? 'note-chat' : 'note-activity');
+  const round = element('small', '第 ' + event.round + ' 轮');
+  if (chat) {
+    const author = element('div', null, 'note-author');
+    row.dataset.seat = String(event.seat);
+    author.append(element('strong', match.view.players[event.seat]?.name || '同桌'), round);
+    row.append(author);
+  } else row.append(round);
+  row.append(element('span', event.text, 'note-text'));
+  return row;
+}
+
+function updateChatSubmit() {
+  const match = ownMatch();
+  chatSubmit.disabled = !match || match.finished || busy || !chatInput.value.trim();
+}
+
+function rememberNotePosition() {
+  // A resize can also fire scroll before ResizeObserver runs. Use the last known size
+  // so that a narrower or shorter reading area does not look like a manual scroll.
+  if (notes.clientWidth === notesWidth && notes.clientHeight === notesHeight) {
+    followNotes = notes.scrollHeight - notes.scrollTop - notes.clientHeight <= 2;
+  }
+}
+
+notes.addEventListener('scroll', rememberNotePosition, { passive:true });
+new ResizeObserver(() => {
+  notesWidth = notes.clientWidth;
+  notesHeight = notes.clientHeight;
+  if (followNotes) notes.scrollTop = notes.scrollHeight;
+}).observe(notes);
+
+function updateNotes(match) {
+  chatInput.disabled = match.finished;
+  chatInput.placeholder = match.finished ? '本局聊天已结束' : '和同桌聊两句…';
+  updateChatSubmit();
+  textIfChanged(byId('chat-tools'), state.hearing && !match.finished ? '语音工具' : '完整桌聊');
+  if (processedEvents === match.events.length && notes.childElementCount) return;
+  // Events are append-only. Append new rows so reading earlier messages never loses its place.
+  if (processedEvents) rememberNotePosition();
+  const rows = document.createDocumentFragment();
+  for (let i = processedEvents; i < match.events.length; i++) {
+    const event = match.events[i];
+    if ((event.kind === 'chat') === (noteFilter === 'chat')) rows.append(noteRow(match, event));
+  }
+  processedEvents = match.events.length;
+  if (rows.childElementCount) {
+    notes.querySelector('.notes-empty')?.remove();
+    notes.append(rows);
+    if (followNotes) notes.scrollTop = notes.scrollHeight;
+  } else if (!notes.childElementCount) {
+    notes.append(element('li', noteFilter === 'chat' ? '还没有人发言。' : '还没有对局动态。', 'notes-empty'));
+  }
+}
+
+async function sendChat(e) {
+  e.preventDefault();
+  const match = ownMatch(), text = chatInput.value.trim();
+  if (!text || busy || !match || match.finished) return;
+  if (chatAttempt?.text !== text) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    chatAttempt = { text, requestId:Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') };
+  }
+  if (document.activeElement === chatSubmit) chatInput.focus({ preventScroll:true });
+  const sent = await send({ op:'chat', id:match.id, ...chatAttempt });
+  if (!sent || ownMatch()?.id !== match.id) return;
+  if (chatInput.value.trim() === text) chatInput.value = '';
+  chatAttempt = null;
+  updateChatSubmit();
+  showNotes('chat');
+  followNotes = true;
+  notes.scrollTop = notes.scrollHeight;
 }
 
 byId('close-dialog').addEventListener('click', () => dialog.close());
@@ -443,7 +491,16 @@ byId('rules-button').addEventListener('click', () => {
   dialogBody.append(element('p', ownMatch()?.view.rules || preview?.rules || '正在读取游戏规则…'));
 });
 byId('history-button').addEventListener('click', showHistory);
-byId('events-button').addEventListener('click', showEvents);
+byId('chat-only').addEventListener('click', () => showNotes('chat'));
+byId('activity-only').addEventListener('click', () => showNotes('activity'));
+byId('chat-tools').addEventListener('click', () => openStandard('完整桌聊与语音工具', './standard#chat-form'));
+byId('chat-compose').addEventListener('submit', sendChat);
+chatInput.addEventListener('input', updateChatSubmit);
+chatInput.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!chatSubmit.disabled) byId('chat-compose').requestSubmit();
+});
 invite.addEventListener('change', updateSetup);
 bots.addEventListener('change', () => { botChoice = true; });
 context.addEventListener('change', () => { contextChoice = true; });
