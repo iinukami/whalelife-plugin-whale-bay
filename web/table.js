@@ -4,6 +4,7 @@
  */
 import { renderBoard, renderPlayers, renderRanking } from './board.js';
 import { attachSound } from './sound.js';
+import { mountPawnPicker, pawnIcon } from './pawns.js';
 
 const gameId = document.documentElement.dataset.game;
 const api = '/plugins/games/api';
@@ -21,6 +22,8 @@ const details = byId('tile-details');
 const notes = byId('notes');
 const chatInput = byId('chat-input');
 const chatSubmit = byId('chat-submit');
+const pawnPickerRoot = byId('pawn-picker');
+const pawnPicker = mountPawnPicker(pawnPickerRoot, { match:null });
 let state;
 let preview;
 let sequence = 0;
@@ -34,7 +37,7 @@ let controlsKey = '';
 let botChoice = false;
 let contextChoice = false;
 let dialogKind;
-let noteFilter = 'chat';
+let noteFilter = 'all';
 let processedEvents = 0;
 let followNotes = true;
 let notesWidth = 0;
@@ -42,6 +45,7 @@ let notesHeight = 0;
 let chatAttempt;
 let lastMatchId;
 let movingMatchId = null;
+let motionStep = null;
 let separateWindow;
 let windowCheck;
 let resumeQuietly = false;
@@ -259,27 +263,35 @@ function renderActions(match) {
   settlement.hidden = !match.finished;
   settlement.replaceChildren();
   if (match.finished) {
-    renderRanking({ match, root:settlement });
-    if (match.reflection) settlement.append(element('p', match.reflection, 'message'));
-    if (!fullySettled(match)) settlement.append(element('p', '正在处理本局的会话记录。', 'message'));
-    else {
-      const again = button('再开一桌', 'primary full', () => {
+    const result = button('查看结算', 'secondary', () => {
+      const latest = ownMatch();
+      if (!latest?.finished || latest.id !== match.id) return;
+      dialogKind = 'result';
+      showDialog('本桌结算');
+      renderRanking({ match:latest, root:dialogBody });
+      if (latest.reflection) dialogBody.append(element('p', latest.reflection, 'message'));
+    });
+    settlement.append(result);
+    if (fullySettled(match)) {
+      const again = button('再开一桌', 'primary', () => {
         dialogKind = 'setup';
         showDialog('再开一桌');
         dialogBody.append(byId('start-form'));
         updateSetup();
-        start.focus();
+        pawnPickerRoot.querySelector('[data-pawn-role="human"]')?.focus({preventScroll:true});
       });
       again.disabled = busy || state.busy;
       settlement.append(again);
-    }
+    } else settlement.append(element('p', '正在处理本局的会话记录。', 'message'));
   }
 }
 
 function presentTurn(match) {
   if (movingMatchId === match.id) {
-    textIfChanged(byId('turn-label'), '正在走棋');
-    textIfChanged(byId('turn-copy'), '等待棋盘上的行动结束…');
+    const actor = match.view.players[motionStep?.seat];
+    textIfChanged(byId('turn-label'), actor ? actor.name + '的行动' : '正在走棋');
+    textIfChanged(byId('turn-copy'), motionStep?.text || '');
+    if (motionStep?.round) textIfChanged(byId('turn-round'), '第 ' + motionStep.round + ' / ' + match.view.rounds + ' 轮');
     renderActions(match);
     return;
   }
@@ -289,7 +301,13 @@ function presentTurn(match) {
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
   const phases = { roll:'轮到你掷骰', route:'选择路线', buy:'要开这家店吗？', upgrade:'要扩建店铺吗？', event:view.lastEvent?.title || '街头抉择' };
   textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
-  textIfChanged(byId('turn-copy'), view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '');
+  let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
+  if (match.finished && view.players.length > 1) {
+    const winners = view.rankings.filter(entry => entry.rank === 1).map(entry => view.players[entry.seat].name);
+    if (winners.length) summary = winners.join('、') + (winners.length > 1 ? '并列第一' : '获得第一名') +
+      '，净资产 ' + view.rankings[0].worth + ' 贝币。';
+  }
+  textIfChanged(byId('turn-copy'), summary);
   const roster = JSON.stringify([match.id, view.players, view.current, match.finished]);
   if (roster !== rosterKey) {
     renderPlayers({ match, root:byId('players') });
@@ -310,6 +328,14 @@ gameBoard.addEventListener('whale-bay:motion', event => {
   const match = ownMatch();
   if (!match || event.detail?.matchId !== match.id) return;
   movingMatchId = event.detail.active && !document.hidden ? match.id : null;
+  motionStep = null;
+  presentTurn(match);
+});
+
+gameBoard.addEventListener('whale-bay:step', event => {
+  const match = ownMatch();
+  if (!match || event.detail?.matchId !== movingMatchId || match.id !== movingMatchId) return;
+  motionStep = event.detail;
   presentTurn(match);
 });
 
@@ -321,7 +347,7 @@ function render() {
     movingMatchId = null;
     chatAttempt = null;
     chatInput.value = '';
-    resetNotes('chat');
+    resetNotes('all');
   }
   if (match) renderGame(match);
   else showSetup();
@@ -390,9 +416,11 @@ function resetNotes(filter) {
   processedEvents = 0;
   followNotes = true;
   notes.replaceChildren();
-  notes.setAttribute('aria-label', filter === 'chat' ? '桌聊消息' : '对局动态');
-  byId('chat-only').setAttribute('aria-pressed', String(filter === 'chat'));
-  byId('activity-only').setAttribute('aria-pressed', String(filter === 'activity'));
+  const labels = { all:'本桌全部消息', chat:'桌聊消息', activity:'对局动态' };
+  notes.setAttribute('aria-label', labels[filter]);
+  for (const control of document.querySelectorAll('.chat-filters [data-filter]')) {
+    control.setAttribute('aria-pressed', String(control.dataset.filter === filter));
+  }
 }
 
 function showNotes(filter) {
@@ -405,10 +433,12 @@ function showNotes(filter) {
 function noteRow(match, event) {
   const chat = event.kind === 'chat';
   const row = element('li', null, chat ? 'note-chat' : 'note-activity');
-  const round = element('small', '第 ' + event.round + ' 轮');
+  row.dataset.kind = event.kind;
+  const round = element('small', event.phase === 'postgame' ? '局后' : '第 ' + event.round + ' 轮');
   if (chat) {
     const author = element('div', null, 'note-author');
     row.dataset.seat = String(event.seat);
+    if (match.view.players[event.seat]) author.append(pawnIcon(match, event.seat));
     author.append(element('strong', match.view.players[event.seat]?.name || '同桌'), round);
     row.append(author);
   } else row.append(round);
@@ -416,9 +446,12 @@ function noteRow(match, event) {
   return row;
 }
 
+function canChat(match) {
+  return Boolean(match && (!match.finished || match.chat?.canSendAfterFinish === true));
+}
+
 function updateChatSubmit() {
-  const match = ownMatch();
-  chatSubmit.disabled = !match || match.finished || busy || !chatInput.value.trim();
+  chatSubmit.disabled = !canChat(ownMatch()) || busy || !chatInput.value.trim();
 }
 
 function rememberNotePosition() {
@@ -437,8 +470,8 @@ new ResizeObserver(() => {
 }).observe(notes);
 
 function updateNotes(match) {
-  chatInput.disabled = match.finished;
-  chatInput.placeholder = match.finished ? '本局聊天已结束' : '和同桌聊两句…';
+  chatInput.disabled = !canChat(match);
+  chatInput.placeholder = chatInput.disabled ? '这桌已结算，可回看消息' : '和同桌聊两句…';
   updateChatSubmit();
   textIfChanged(byId('chat-tools'), state.hearing && !match.finished ? '语音工具' : '完整桌聊');
   if (processedEvents === match.events.length && notes.childElementCount) return;
@@ -447,7 +480,8 @@ function updateNotes(match) {
   const rows = document.createDocumentFragment();
   for (let i = processedEvents; i < match.events.length; i++) {
     const event = match.events[i];
-    if ((event.kind === 'chat') === (noteFilter === 'chat')) rows.append(noteRow(match, event));
+    const category = event.kind === 'chat' ? 'chat' : 'activity';
+    if (noteFilter === 'all' || noteFilter === category) rows.append(noteRow(match, event));
   }
   processedEvents = match.events.length;
   if (rows.childElementCount) {
@@ -455,14 +489,15 @@ function updateNotes(match) {
     notes.append(rows);
     if (followNotes) notes.scrollTop = notes.scrollHeight;
   } else if (!notes.childElementCount) {
-    notes.append(element('li', noteFilter === 'chat' ? '还没有人发言。' : '还没有对局动态。', 'notes-empty'));
+    const empty = { all:'这桌还没有消息。', chat:'还没有人发言。', activity:'还没有对局动态。' };
+    notes.append(element('li', empty[noteFilter], 'notes-empty'));
   }
 }
 
 async function sendChat(e) {
   e.preventDefault();
   const match = ownMatch(), text = chatInput.value.trim();
-  if (!text || busy || !match || match.finished) return;
+  if (!text || busy || !canChat(match)) return;
   if (chatAttempt?.text !== text) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     chatAttempt = { text, requestId:Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') };
@@ -473,13 +508,17 @@ async function sendChat(e) {
   if (chatInput.value.trim() === text) chatInput.value = '';
   chatAttempt = null;
   updateChatSubmit();
-  showNotes('chat');
+  if (noteFilter === 'activity') showNotes('all');
   followNotes = true;
   notes.scrollTop = notes.scrollHeight;
 }
 
 byId('close-dialog').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
+  if (dialogBody.contains(pawnPickerRoot) && !byId('start-form').contains(pawnPickerRoot)) {
+    byId('pawn-setup').append(pawnPickerRoot);
+    pawnPicker.setMatch(null);
+  }
   // A new table uses the same seating controls as the first one.
   if (dialogBody.contains(byId('start-form'))) setup.insertBefore(byId('start-form'), byId('occupied'));
   dialogBody.replaceChildren();
@@ -491,8 +530,17 @@ byId('rules-button').addEventListener('click', () => {
   dialogBody.append(element('p', ownMatch()?.view.rules || preview?.rules || '正在读取游戏规则…'));
 });
 byId('history-button').addEventListener('click', showHistory);
-byId('chat-only').addEventListener('click', () => showNotes('chat'));
-byId('activity-only').addEventListener('click', () => showNotes('activity'));
+byId('change-pawns').addEventListener('click', () => {
+  const match = ownMatch();
+  if (!match) return;
+  dialogKind = 'pawns';
+  showDialog('棋子外观');
+  pawnPicker.setMatch(match);
+  dialogBody.append(pawnPickerRoot);
+});
+for (const control of document.querySelectorAll('.chat-filters [data-filter]')) {
+  control.addEventListener('click', () => showNotes(control.dataset.filter));
+}
 byId('chat-tools').addEventListener('click', () => openStandard('完整桌聊与语音工具', './standard#chat-form'));
 byId('chat-compose').addEventListener('submit', sendChat);
 chatInput.addEventListener('input', updateChatSubmit);

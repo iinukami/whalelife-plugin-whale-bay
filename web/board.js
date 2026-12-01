@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
+import { pawnForSeat, pawnIcon } from './pawns.js';
+
 const roles = { human: '玩家', whale: '鲸鲸', bot: '机器人' };
 const kindNames = { pier: '码头', event: '港湾事件', market: '集市', shop: '铺面' };
 const descriptions = {
@@ -13,6 +15,7 @@ const marks = { reward: '收款', cost: '支出', rent: '店费', buy: '开店',
 const landmarks = new Set([0, 6, 12, 18]);
 const scenes = new WeakMap();
 const movingScenes = new Set();
+let visibilityRevision = 0;
 // Percentage coordinates on the painted atlas. The main street crosses the central
 // bridges, with a waterborne return between the guesthouse and the home pier.
 const stops = [
@@ -43,10 +46,11 @@ function element(tag, className, text) {
   return node;
 }
 
-function pawn(player, seat) {
-  const p = element('span', 'wb-pawn', seat + 1);
+function pawn(match, seat) {
+  const p = element('span', 'wb-pawn');
   p.dataset.seat = seat;
-  p.title = (seat + 1) + ' 号 · ' + player.name;
+  p.title = match.view.players[seat].name;
+  p.append(pawnIcon(match, seat));
   return p;
 }
 
@@ -58,11 +62,26 @@ export function renderPlayers({ match, root }) {
     if (!match.finished && seat === current)
       card.setAttribute('aria-current', 'true');
     const heading = element('div', 'wb-seat-heading');
-    heading.append(pawn(player, seat), element('strong', 'wb-seat-name', player.name));
+    heading.append(pawn(match, seat), element('strong', 'wb-seat-name', player.name));
     const balance = element('p', 'wb-seat-balance');
     balance.append(element('b', '', player.cash), document.createTextNode(' 贝币'));
-    if (Number.isInteger(player.shopCount))
-      balance.append(document.createTextNode(' · ' + player.shopCount + ' 铺'));
+    if (player.shopCount > 0) {
+      const shops = element('button', 'wb-shop-count', player.shopCount + ' 铺');
+      shops.type = 'button';
+      shops.setAttribute('aria-label', '在地图上查看' + player.name + '的 ' + player.shopCount + ' 家店铺');
+      shops.addEventListener('click', () => {
+        for (const map of root.ownerDocument.querySelectorAll('.wb-map')) {
+          const scene = scenes.get(map.parentElement);
+          if (scene?.matchId === match.id && !scene.preview) {
+            openProperties(scene, seat);
+            break;
+          }
+        }
+      });
+      balance.append(document.createTextNode(' · '), shops);
+    } else if (player.shopCount === 0) {
+      balance.append(document.createTextNode(' · 0 铺'));
+    }
     card.append(heading, balance);
     const benefits = [
       [player.marketBonus, '赶集加成'], [player.pierBonus, '回港加成'], [player.rentCredit, '店费抵扣'],
@@ -152,7 +171,7 @@ function placeDescription(tile, players, view) {
 }
 
 function selectStop(scene, index) {
-  const tile = scene.view.board[index];
+  const tile = scene.plots[index];
   if (!tile) return;
   if (scene.selected != null)
     scene.buttons[scene.selected]?.setAttribute('aria-pressed', 'false');
@@ -163,11 +182,67 @@ function selectStop(scene, index) {
   const area = element('span', 'wb-detail-area', tile.group || kindNames[tile.kind]);
   const terms = element('span', 'wb-detail-terms', placeDescription(tile, scene.view.players, scene.view));
   scene.details.replaceChildren(area, name, terms);
+  if (scene.propertySeat != null) {
+    const seat = scene.propertySeat;
+    const menu = element('nav', 'wb-property-menu');
+    menu.setAttribute('aria-label', scene.view.players[seat].name + '的店铺');
+    for (const plot of scene.plots.filter(item => item.owner === seat)) {
+      const shop = element('button', '', plot.name);
+      shop.type = 'button';
+      shop.setAttribute('aria-pressed', String(plot.id === index));
+      shop.addEventListener('click', () => inspectTile(scene, plot.id, true));
+      menu.append(shop);
+    }
+    scene.details.append(menu);
+  }
   scene.details.hidden = false;
 }
 
+function openProperties(scene, seat) {
+  const owned = scene.plots.filter(plot => plot.owner === seat);
+  if (!owned.length) return;
+  scene.propertySeat = seat;
+  inspectTile(scene, owned[0].id, true);
+  const box = scene.section.getBoundingClientRect();
+  if (box.bottom < 40 || box.top > innerHeight - 50)
+    scene.section.scrollIntoView({block: 'center', behavior: 'instant'});
+}
+
+function centerAt(scene, point, smooth = false) {
+  if (!point || scene.camera === 'overview') return;
+  const {stage, port} = scene;
+  port.scrollTo({
+    left: stage.clientWidth * point[0] / 100 - port.clientWidth / 2,
+    top: stage.clientHeight * point[1] / 100 - port.clientHeight * .55,
+    behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+  });
+}
+
+function cameraMode(scene, mode) {
+  scene.camera = mode;
+  scene.section.dataset.camera = mode;
+  scene.section.classList.toggle('wb-zoomed', mode !== 'overview');
+  const overview = mode === 'overview';
+  scene.zoom.textContent = overview ? '放大地图' : '全岛总览';
+  scene.zoom.title = scene.zoom.textContent;
+  scene.follow.hidden = scene.preview || mode !== 'browse';
+}
+
+function actorPoint(scene) {
+  return scene.point || stops[scene.positions[scene.view.current] ?? 0];
+}
+
+function inspectTile(scene, tile, keepMenu = false) {
+  if (!keepMenu) scene.propertySeat = null;
+  if (!scene.preview || scene.camera !== 'overview') {
+    cameraMode(scene, 'browse');
+    centerAt(scene, stops[tile], true);
+  }
+  selectStop(scene, tile);
+}
+
 function newScene(board, details, match, preview) {
-  const section = element('div', 'wb-map');
+  const section = element('div', preview ? 'wb-map' : 'wb-map wb-playmap');
   section.setAttribute('role', 'group');
   section.setAttribute('aria-label', '鲸湾商街地图，选择地点查看店铺或路线');
   const port = element('div', 'wb-viewport');
@@ -179,11 +254,12 @@ function newScene(board, details, match, preview) {
   stage.append(canvas);
   port.append(stage);
 
-  const zoom = element('button', 'wb-zoom', '＋');
+  const controls = element('div', 'wb-camera-tools');
+  const zoom = element('button', 'wb-zoom');
   zoom.type = 'button';
-  zoom.setAttribute('aria-pressed', 'false');
-  zoom.setAttribute('aria-label', '放大地图');
-  zoom.title = '放大地图';
+  const follow = element('button', 'wb-follow', '回到行动者');
+  follow.type = 'button';
+  controls.append(follow, zoom);
 
   const toast = element('div', 'wb-toast');
   toast.hidden = true;
@@ -192,8 +268,9 @@ function newScene(board, details, match, preview) {
   dice.hidden = true;
   dice.setAttribute('aria-hidden', 'true');
   const scene = {
-    board, details, section, stage, toast, dice, canvas,
-    matchId: match.id, preview, view: match.view,
+    board, details, section, stage, port, zoom, follow, toast, dice, canvas,
+    matchId: match.id, match, preview, view: match.view,
+    plots: match.view.board.slice(), point: null, propertySeat: null, generation: visibilityRevision,
     buttons: [], tokens: [], positions: [], selected: null,
     queue: [], playing: false, lastSeq: null, notified: false, epoch: 0,
   };
@@ -203,8 +280,9 @@ function newScene(board, details, match, preview) {
   const shortcuts = element('span', 'wb-key-cut', '支线');
   shortcuts.hidden = !match.view.routes?.length;
   legend.append(streets, shortcuts);
-  section.append(port, legend, zoom, dice, toast);
+  section.append(port, legend, controls, dice, toast);
   board.replaceChildren(section);
+  cameraMode(scene, preview || board.id !== 'game-board' && board.id !== 'board' ? 'overview' : 'follow');
 
   match.view.board.forEach((tile, i) => {
     const button = element('button', 'wb-tile');
@@ -220,11 +298,13 @@ function newScene(board, details, match, preview) {
     const label = element('span', 'wb-site-label', tile.name);
     const owner = element('span', 'wb-owner');
     owner.hidden = true;
-    button.append(disc, label, owner);
+    const sign = element('span', 'wb-sign');
+    sign.append(label, owner);
+    button.append(disc, sign);
     button.setAttribute('aria-pressed', 'false');
     stage.append(button);
     scene.buttons.push(button);
-    button.addEventListener('click', () => selectStop(scene, i));
+    button.addEventListener('click', () => inspectTile(scene, i));
   });
   for (const route of match.view.routes || []) {
     const label = element('span', 'wb-spur-label', route.name + ' · ' + (route.parity === 1 ? '奇数轮' : '偶数轮'));
@@ -233,35 +313,52 @@ function newScene(board, details, match, preview) {
   }
 
   zoom.addEventListener('click', () => {
-    const zoomed = !section.classList.contains('wb-zoomed');
-    section.classList.toggle('wb-zoomed', zoomed);
-    zoom.setAttribute('aria-pressed', String(zoomed));
-    zoom.textContent = zoomed ? '−' : '＋';
-    zoom.title = zoomed ? '还原地图' : '放大地图';
-    zoom.setAttribute('aria-label', zoom.title);
-    if (zoomed) {
-      const [x, y] = stops[scene.selected ?? 0];
-      port.scrollLeft = stage.clientWidth * x / 100 - port.clientWidth / 2;
-      port.scrollTop = stage.clientHeight * y / 100 - port.clientHeight / 2;
-    } else {
-      port.scrollLeft = 0;
-      port.scrollTop = 0;
-    }
+    scene.propertySeat = null;
+    cameraMode(scene, scene.camera === 'overview' ? preview ? 'browse' : 'follow' : 'overview');
+    if (scene.camera === 'overview') port.scrollTo(0, 0);
+    else centerAt(scene, preview ? stops[scene.selected ?? 0] : actorPoint(scene));
+    if (scene.selected != null) selectStop(scene, scene.selected);
+  });
+  follow.addEventListener('click', () => {
+    scene.propertySeat = null;
+    cameraMode(scene, 'follow');
+    centerAt(scene, actorPoint(scene), true);
+    selectStop(scene, scene.positions[scene.playing ? scene.actor : scene.view.current] ?? 0);
   });
 
-  // Horizontal or vertical touch scroll works natively. Desktop drag pans the zoomed sheet.
+  // A tap inspects a shop; actual movement or a wheel gesture takes the camera out of follow mode.
   let drag = null;
+  let suppressClick = false;
+  const releaseFollow = () => {
+    if (scene.camera === 'follow') cameraMode(scene, 'browse');
+  };
+  port.addEventListener('wheel', releaseFollow, { passive:true });
+  port.addEventListener('touchmove', releaseFollow, { passive:true });
   port.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'mouse' || e.button !== 0 || !section.classList.contains('wb-zoomed') || e.target.closest('button')) return;
-    drag = { x: e.clientX, y: e.clientY, left: port.scrollLeft, top: port.scrollTop };
-    port.setPointerCapture(e.pointerId);
+    suppressClick = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0 || scene.camera === 'overview') return;
+    drag = { x: e.clientX, y: e.clientY, left: port.scrollLeft, top: port.scrollTop, id:e.pointerId };
   });
   port.addEventListener('pointermove', e => {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.id || !(e.buttons & 1)) { drag = null; return; }
+    if (!suppressClick) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+      suppressClick = true;
+      releaseFollow();
+      port.setPointerCapture(e.pointerId);
+    }
     port.scrollLeft = drag.left + drag.x - e.clientX;
     port.scrollTop = drag.top + drag.y - e.clientY;
   });
+  port.addEventListener('pointerup', () => { drag = null; });
   port.addEventListener('lostpointercapture', () => { drag = null; });
+  port.addEventListener('click', e => {
+    if (suppressClick) { e.preventDefault(); e.stopPropagation(); suppressClick = false; }
+  }, true);
+  scene.resize = new ResizeObserver(() => {
+    if (scene.camera === 'follow') centerAt(scene, actorPoint(scene));
+  });
+  scene.resize.observe(port);
   scenes.set(board, scene);
   return scene;
 }
@@ -275,24 +372,42 @@ function positionPawns(scene, positions) {
     token.style.top = stops[pos][1] + '%';
     const count = positions.filter(p => p === pos).length;
     const index = positions.slice(0, seat).filter(p => p === pos).length;
-    token.style.setProperty('--fan-x', (index - (count - 1) / 2) * 9 + 'px');
-    token.style.zIndex = String(25 + index);
+    token.style.setProperty('--fan-index', index - (count - 1) / 2);
+    token.style.zIndex = String(seat === scene.actor ? 40 : 25 + index);
   });
 }
 
-function refreshTiles(scene, view) {
-  view.board.forEach((tile, index) => {
-    const btn = scene.buttons[index];
-    const owner = btn.lastElementChild;
-    btn.title = tile.name + ' · ' + placeDescription(tile, view.players, view);
-    btn.setAttribute('aria-label', btn.title);
-    owner.hidden = tile.owner == null;
-    if (tile.owner != null) {
-      owner.dataset.seat = tile.owner;
-      owner.textContent = (tile.owner + 1) + '·' + tile.level;
-    }
-    btn.classList.toggle('wb-junction', view.routeChoice?.routeId != null && view.routes?.some(r => r.id === view.routeChoice.routeId && r.from === index));
-  });
+function paintTile(scene, tile) {
+  const {view} = scene;
+  const btn = scene.buttons[tile.id];
+  const sign = btn.querySelector('.wb-owner');
+  const mine = tile.owner != null && view.players[tile.owner]?.role === 'human';
+  btn.title = tile.name + ' · ' + placeDescription(tile, view.players, view);
+  btn.setAttribute('aria-label', btn.title);
+  btn.classList.toggle('wb-owned', tile.owner != null);
+  btn.classList.toggle('wb-mine', mine);
+  sign.hidden = tile.owner == null;
+  if (!sign.hidden) {
+    btn.style.setProperty('--owner-color', pawnForSeat(scene.match, tile.owner).color);
+    sign.textContent = (mine ? '我的' : view.players[tile.owner]?.name || '店主') + ' · ' + tile.level + '级';
+  }
+  btn.classList.toggle('wb-junction', view.routeChoice?.routeId != null && view.routes?.some(r => r.id === view.routeChoice.routeId && r.from === tile.id));
+}
+
+function syncPlots(scene) {
+  scene.plots = scene.view.board.slice();
+  for (const tile of scene.plots) paintTile(scene, tile);
+}
+
+window.addEventListener('whale-bay:pawns-changed', () => {
+  for (const map of document.querySelectorAll('.wb-map')) {
+    const scene = scenes.get(map.parentElement);
+    if (scene) for (const tile of scene.plots) if (tile.owner != null) paintTile(scene, tile);
+  }
+});
+
+function setupPieces(scene, match) {
+  const {view} = match;
   while (scene.tokens.length > view.players.length)
     scene.tokens.pop().remove();
   for (let seat = scene.tokens.length; seat < view.players.length; seat++) {
@@ -301,7 +416,9 @@ function refreshTiles(scene, view) {
     token.dataset.seat = seat;
     token.setAttribute('aria-label', player.name + '的棋子');
     token.title = player.name;
-    token.append(element('b', 'wb-piece-body', seat + 1));
+    const body = element('span', 'wb-piece-body');
+    body.append(pawnIcon(match, seat));
+    token.append(body, element('span', 'wb-piece-name', player.name));
     scene.stage.append(token);
     scene.tokens.push(token);
   }
@@ -311,6 +428,19 @@ function refreshTiles(scene, view) {
     scene.routeKey = key;
   }
 }
+
+function highlightActor(scene, seat) {
+  scene.actor = seat;
+  scene.tokens.forEach((token, i) => {
+    token.classList.toggle('wb-current', i === seat);
+    if (i === seat) token.style.zIndex = '40';
+  });
+}
+
+function clearTrail(scene) {
+  scene.buttons.forEach(button => button.classList.remove('wb-visited', 'wb-footfall', 'wb-new-shop'));
+}
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const attached = s => scenes.get(s.board) === s && s.section.isConnected;
 
@@ -329,13 +459,17 @@ function setMotion(scene, active) {
 function cancelMotion(scene) {
   scene.epoch++;
   scene.queue.length = 0;
-  scene.flight?.cancel();
+  clearTrail(scene);
   scene.tokens.forEach(token => token.classList.remove('wb-moving'));
   scene.dice.classList.remove('rolling');
   positionPawns(scene, scene.view.players.map(p => p.position));
+  syncPlots(scene);
+  scene.point = null;
+  highlightActor(scene, scene.view.current);
   setMotion(scene, false);
 }
 function cancelActiveAnimations() {
+  visibilityRevision++;
   for (const scene of movingScenes) cancelMotion(scene);
 }
 
@@ -381,78 +515,173 @@ function showEvent(scene, entry) {
   scene.hideToast = setTimeout(() => { scene.toast.hidden = true; }, event.kind === 'choice' ? 5200 : 3400);
 }
 
-async function travel(scene, entry, epoch, deadline) {
+function reportStep(scene, entry, phase, tile, step, total, text) {
+  scene.board.dispatchEvent(new CustomEvent('whale-bay:step', { bubbles: true, detail: {
+    matchId:scene.matchId, seat:entry.seat, round:entry.round ?? scene.view.round,
+    phase, tile, step, total, text,
+  } }));
+}
+
+function movePoint(scene, token, x, y) {
+  scene.point = [x, y];
+  token.style.left = x + '%';
+  token.style.top = y + '%';
+  if (scene.camera === 'follow') centerAt(scene, scene.point);
+}
+
+// Follow the same curved street as the pawn. Equal distances take equal time even
+// when the illustrator placed several bends close together in one block.
+function walkBlock(scene, token, points, duration, current) {
+  const {clientWidth, clientHeight} = scene.stage;
+  const lengths = [0];
+  for (let i = 1; i < points.length; i++) {
+    const [x, y] = points[i - 1], [u, v] = points[i];
+    lengths.push(lengths[i - 1] + Math.hypot((u - x) * clientWidth, (v - y) * clientHeight));
+  }
+  const start = performance.now();
+  return new Promise(resolve => {
+    function advance(now) {
+      if (!current()) { resolve(); return; }
+      const progress = Math.min(1, Math.max(0, (now - start) / duration));
+      const distance = progress * lengths.at(-1);
+      let i = 1;
+      while (i < lengths.length - 1 && distance > lengths[i]) i++;
+      const fraction = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
+      const [x, y] = points[i - 1], [u, v] = points[i];
+      movePoint(scene, token, x + (u - x) * fraction, y + (v - y) * fraction);
+      if (progress === 1) resolve();
+      else requestAnimationFrame(advance);
+    }
+    requestAnimationFrame(advance);
+  });
+}
+
+function revealPurchase(scene, entry) {
+  const event = entry.event;
+  if (event?.kind !== 'buy' && event?.kind !== 'upgrade') return;
+  const index = entry.shop?.id ?? event.tile;
+  const previous = scene.plots[index];
+  const level = entry.shop?.level ?? (event.kind === 'buy' ? 1 : previous.level + 1);
+  const owner = entry.shop?.owner ?? entry.seat;
+  // Several purchases may arrive in a single poll. Raise each sign at its own
+  // moment; the final public board will refresh rents and corresponding details.
+  const final = scene.view.board[index];
+  const plot = final.owner === owner && final.level === level ? final : { ...previous, owner, level };
+  scene.plots[index] = plot;
+  paintTile(scene, plot);
+  scene.buttons[index].classList.add('wb-new-shop');
+  if (scene.selected === index) selectStop(scene, index);
+}
+
+function flashBalances(scene, changes) {
+  if (!changes?.length) return;
+  for (const {seat, delta} of changes) {
+    const token = scene.tokens[seat];
+    if (!token || !delta) continue;
+    token.querySelector('.wb-float-cash')?.remove();
+    const chip = element('span', 'wb-float-cash', (delta > 0 ? '＋' : '−') + Math.abs(delta));
+    chip.dataset.flow = delta > 0 ? 'in' : 'out';
+    token.append(chip);
+    setTimeout(() => chip.remove(), 1600);
+  }
+}
+
+async function travel(scene, entry, epoch) {
   const { move, seat } = entry;
   const current = () => scene.epoch === epoch && attached(scene) && !document.hidden;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fast = scene.queue.length > 3;
+  const total = move?.path?.length ?? 0;
+  const player = scene.view.players[seat].name;
+  let tile = move?.from ?? scene.positions[seat];
+  const nameAt = index => scene.plots[index]?.name || '';
+  highlightActor(scene, seat);
+  scene.point = stops[tile];
+  clearTrail(scene);
+  if (scene.camera === 'follow') centerAt(scene, scene.point, !reduced);
   if (move) {
     scene.toast.hidden = true;
-    if (move.kind === 'ferry' || move.kind === 'bridge')
-      cue(scene, move.kind);
-    if (move.roll) {
-      showDice(scene, move.dice || scene.view.dice, !reduced);
-      cue(scene, 'roll');
-      if (!reduced)
-        await sleep(fast ? 160 : 430);
-      if (!current()) return;
-      scene.dice.classList.remove('rolling');
-    }
     const token = scene.tokens[seat];
-    let from = move.from;
-    for (const to of move.path || []) {
+    if (move.roll) {
+      const values = move.dice || scene.view.dice;
+      reportStep(scene, entry, 'roll', tile, 0, total, player + '掷出 ' + values.join(' + ') + '，从' + nameAt(tile) + '出发。');
+      showDice(scene, values, !reduced);
+      cue(scene, 'roll');
+    } else {
+      const way = move.kind === 'ferry' ? '搭船横渡' : move.kind === 'bridge' ? '穿过栈桥' : '沿街步行';
+      reportStep(scene, entry, 'roll', tile, 0, total, player + '从' + nameAt(tile) + way + '。');
+      if (move.kind === 'ferry' || move.kind === 'bridge') cue(scene, move.kind);
+    }
+    if (!reduced) await sleep(fast ? 210 : 440);
+    if (!current()) return;
+    scene.dice.classList.remove('rolling');
+    token?.classList.add('wb-moving');
+    scene.buttons[tile]?.classList.add('wb-visited');
+    for (let i = 0; i < total; i++) {
+      const to = move.path[i];
       if (!current()) return;
-      if (!reduced && performance.now() < deadline && token) {
-        const points = bearing(from, to);
-        const duration = fast ? 58 : 115;
-        const frames = points.map(([x, y]) => ({ left: x + '%', top: y + '%' }));
-        const animation = token.animate(frames, { duration, easing: 'linear' });
-        scene.flight = animation;
-        token.classList.add('wb-moving');
+      if (!reduced && token) {
+        const points = bearing(tile, to);
+        await walkBlock(scene, token, points, (fast ? 155 : 245) + Math.min(145, (points.length - 2) * 24), current);
+        if (!current()) return;
         cue(scene, 'step');
-        await animation.finished.catch(() => { });
       }
-      if (!current()) return;
+      scene.buttons[tile]?.classList.remove('wb-footfall');
+      scene.buttons[to].classList.add('wb-visited', 'wb-footfall');
       scene.positions[seat] = to;
       positionPawns(scene, scene.positions);
-      from = to;
+      scene.point = stops[to];
+      tile = to;
+      reportStep(scene, entry, 'step', tile, i + 1, total, player + '走到' + nameAt(tile) + ' · ' + (i + 1) + '/' + total + ' 步');
+      if (!reduced && !fast && i + 1 < total) await sleep(55);
     }
     token?.classList.remove('wb-moving');
-    if (move.path?.length) {
+    if (!current()) return;
+    if (total) {
+      if (scene.camera === 'follow') centerAt(scene, stops[tile]);
       cue(scene, 'land');
-      selectStop(scene, move.path.at(-1));
+      if (scene.camera !== 'browse') selectStop(scene, tile);
+      reportStep(scene, entry, 'land', tile, total, total, player + '停在' + nameAt(tile) + '。');
+      if (!reduced) await sleep(fast ? 140 : 275);
     }
   }
-  if (entry.event)
+  if (!current()) return;
+  revealPurchase(scene, entry);
+  flashBalances(scene, entry.cashChanges);
+  if (entry.event) {
     showEvent(scene, entry);
-  if (scene.queue.length && !reduced)
-    await sleep(fast ? 80 : 220);
+    const result = (entry.cashChanges || []).map(({seat:who,delta}) =>
+      scene.view.players[who].name + (delta > 0 ? ' ＋' : ' −') + Math.abs(delta) + ' 贝币').join('　');
+    if (result) scene.toast.append(element('span', 'wb-ticket-amounts', result));
+    reportStep(scene, entry, 'event', entry.event.tile, total, total, result || entry.event.body);
+  }
+  if (scene.queue.length && !reduced) await sleep(entry.event ? fast ? 340 : 620 : 160);
+}
+
+function syncScene(scene, selectCurrent = false) {
+  const {view} = scene;
+  syncPlots(scene);
+  highlightActor(scene, view.current);
+  positionPawns(scene, view.players.map(p => p.position));
+  scene.point = null;
+  if (scene.camera === 'follow') centerAt(scene, actorPoint(scene), !selectCurrent);
+  if (scene.selected == null || scene.camera === 'follow') {
+    selectStop(scene, view.players[view.current]?.position ?? view.lastLanding ?? 0);
+  } else selectStop(scene, scene.selected);
 }
 
 async function playTrail(scene) {
   if (scene.playing) return;
   const epoch = scene.epoch;
-  const deadline = performance.now() + 2500;
   setMotion(scene, true);
   try {
-    while (scene.queue.length && attached(scene) && scene.epoch === epoch) {
-      // A poll can return several completed bot turns. Keep the controls responsive.
-      if (performance.now() >= deadline) {
-        const last = scene.queue.findLast(frame => frame.event);
-        scene.queue.length = 0;
-        showDice(scene, scene.view.dice, false);
-        if (last)
-          showEvent(scene, last);
-        break;
-      }
-      await travel(scene, scene.queue.shift(), epoch, deadline);
-    }
+    while (scene.queue.length && attached(scene) && scene.epoch === epoch)
+      await travel(scene, scene.queue.shift(), epoch);
   } finally {
     if (scene.epoch === epoch) {
-      scene.flight = null;
       scene.tokens.forEach(token => token.classList.remove('wb-moving'));
       if (attached(scene)) {
-        positionPawns(scene, scene.view.players.map(p => p.position));
+        syncScene(scene);
         if (scene.view.finished && !scene.notified) {
           scene.notified = true;
           cue(scene, 'finish');
@@ -468,35 +697,34 @@ export function renderBoard({ match, board, details, preview = false, live = boa
   let scene = scenes.get(board);
   const fresh = !scene || scene.matchId !== match.id || scene.section.parentElement !== board || scene.preview !== preview;
   if (fresh) {
-    if (scene?.playing)
-      cancelMotion(scene);
+    if (scene) {
+      if (scene.playing) cancelMotion(scene);
+      scene.resize.disconnect();
+      clearTimeout(scene.hideToast);
+    }
     scene = newScene(board, details, match, preview);
   }
+  scene.match = match;
   scene.view = view;
-  refreshTiles(scene, view);
-  const trail = Array.isArray(view.trail) ? view.trail : [];
+  setupPieces(scene, match);
   const seq = view.seq ?? 0;
-  if (fresh || preview || !live || document.hidden || scene.lastSeq == null || seq < scene.lastSeq) {
-    if (scene.playing)
-      cancelMotion(scene);
-    positionPawns(scene, view.players.map(p => p.position));
-    showDice(scene, view.dice, false);
-    const landing = view.lastLanding ?? view.players[view.current]?.position ?? 0;
-    selectStop(scene, preview && scene.selected != null ? scene.selected : landing);
-    scene.notified = view.finished;
-  } else if (seq > scene.lastSeq) {
-    const changes = trail.filter(item => item.seq > scene.lastSeq);
-    scene.queue.push(...changes);
-    if (!changes.length && !scene.playing)
-      positionPawns(scene, view.players.map(p => p.position));
-    if (changes.length)
-      void playTrail(scene);
-  } else if (!scene.playing) {
-    positionPawns(scene, view.players.map(p => p.position));
-  }
+  const changes = (view.trail ?? []).filter(item => item.seq > (scene.lastSeq ?? seq));
+  const gap = seq > scene.lastSeq && changes[0]?.seq !== scene.lastSeq + 1;
+  const reset = fresh || preview || !live || document.hidden || scene.lastSeq == null ||
+    scene.generation !== visibilityRevision || seq < scene.lastSeq || gap;
+  scene.generation = visibilityRevision;
   scene.lastSeq = seq;
-  if (!fresh && scene.selected != null)
-    selectStop(scene, scene.selected);
+  if (reset) {
+    if (scene.playing) cancelMotion(scene);
+    clearTrail(scene);
+    syncScene(scene, true);
+    showDice(scene, view.dice, false);
+    scene.toast.hidden = true;
+    scene.notified = view.finished;
+  } else if (changes.length) {
+    scene.queue.push(...changes);
+    void playTrail(scene);
+  }
 }
 
 export function renderRanking({ match, root }) {
@@ -508,7 +736,7 @@ export function renderRanking({ match, root }) {
     const row = element('li', 'wb-ledger-row');
     row.append(
       element('span', 'wb-rank', '第 ' + (entry.rank ?? i + 1) + ' 名'),
-      pawn(player, entry.seat),
+      pawn(match, entry.seat),
       element('strong', 'wb-ledger-name', player.name),
       element('strong', 'wb-ledger-worth', (entry.worth ?? entry.total) + ' 贝币'),
     );

@@ -335,7 +335,7 @@ export function act(previous, actionId) {
   const player = state.players[state.current];
   const tile = board[player.position];
   const events = [];
-  const frame = { seq: (state.seq ?? 0) + 1, seat: state.current };
+  const frame = { seq: (state.seq ?? 0) + 1, seat: state.current, round: state.round };
   if (actionId === 'roll') {
     roll(state, events, frame);
   } else if (state.phase === 'route') {
@@ -361,6 +361,10 @@ export function act(previous, actionId) {
     }
     finishTurn(state, events);
   }
+  if (actionId === 'buy' || actionId === 'upgrade') frame.shop = { id:tile.id, ...state.shops[tile.id] };
+  const cashChanges = state.players.map((p, seat) => ({ seat, delta: p.cash - previous.players[seat].cash }))
+    .filter(change => change.delta !== 0);
+  if (cashChanges.length) frame.cashChanges = cashChanges;
   state.seq = frame.seq;
   state.trail = [...(state.trail ?? []).slice(-15), frame];
   state.message = events.join(' ');

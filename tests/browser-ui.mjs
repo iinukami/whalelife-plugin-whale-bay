@@ -102,10 +102,19 @@ test('从宿主进入大窗口，切换尺寸、静音及掷骰后仍在同一�
       await start.waitFor({state:'visible'});
       assert.ok(await start.isEnabled());
       assert.equal((await json(api)).active, null);
+      const picker = page.locator('#pawn-picker');
+      assert.equal(await picker.locator('[data-pawn-option]').count(), 6);
+      await picker.locator('[data-pawn-option=turtle]').click();
+      await picker.locator('[data-pawn-role=whale]').click();
+      await picker.locator('[data-pawn-option=gull]').click();
+      assert.equal(await picker.locator('[data-pawn-role=human] svg').getAttribute('data-pawn-id'), 'turtle');
+      assert.equal(await picker.locator('[data-pawn-role=whale] svg').getAttribute('data-pawn-id'), 'gull');
+      assert.equal((await json(api)).active, null, '挑棋子不会提早开局');
       await withinViewport(start, '开一桌');
       await withinViewport(tiles.first(), '码头');
       await withinViewport(tiles.last(), '客栈');
       await previewImage(page, 'harbour-window');
+      await previewImage(picker, 'harbour-choose-pawns');
 
       const win = page.locator('#game-window');
       const initial = await win.boundingBox();
@@ -141,6 +150,16 @@ test('从宿主进入大窗口，切换尺寸、静音及掷骰后仍在同一�
       await roll.waitFor({state:'visible'});
       const first = (await json(api)).active;
       assert.ok(first);
+      const myPiece = page.locator('#game-board .wb-piece[data-seat="0"] svg');
+      assert.equal(await myPiece.getAttribute('data-pawn-id'), 'turtle');
+      await page.locator('#change-pawns').click();
+      const modal = page.locator('#desk-dialog');
+      await modal.locator('[data-pawn-option=octopus]').click();
+      await page.locator('#close-dialog').click();
+      assert.equal(await myPiece.getAttribute('data-pawn-id'), 'octopus');
+      await page.reload();
+      assert.equal(await myPiece.getAttribute('data-pawn-id'), 'octopus');
+      assert.equal((await json(api)).active.version, first.version, '只换棋子不改变回合');
       assert.ok(await page.locator('#chat-input').isVisible(), '开桌后就能发第一条消息');
       await page.evaluate(() => {
         window.__cues = [];

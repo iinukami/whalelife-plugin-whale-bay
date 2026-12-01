@@ -57,6 +57,8 @@ test('购铺、拒买与回店扩建，购买成本计入净资产，扩建封�
   state = act(offer, 'buy').state;
   assert.equal(state.current, 1);
   assert.deepEqual(state.shops[tile.id], { owner: 0, level: 1 });
+  assert.deepEqual(state.trail.at(-1).shop, { id:tile.id, owner:0, level:1 });
+  assert.deepEqual(state.trail.at(-1).cashChanges, [{ seat:0, delta:-tile.price }]);
   assert.equal(view(state).players[0].netWorth, price);
   for (const expectedLevel of [2, 3]) {
     state.current = 0;
@@ -66,6 +68,7 @@ test('购铺、拒买与回店扩建，购买成本计入净资产，扩建封�
     const cost = view(state).board[tile.id].upgradeCost;
     state = act(state, 'upgrade').state;
     assert.equal(state.shops[tile.id].level, expectedLevel);
+    assert.equal(state.trail.at(-1).shop.level, expectedLevel);
     assert.equal(state.players[0].cash, cash - cost);
   }
   state.current = 0;
@@ -86,6 +89,8 @@ test('差钱时不会开出买铺选项，支付店费不产生负数或凭空�
   const move = landOn(state, tile.id);
   assert.equal(move.state.players[0].cash, 0);
   assert.equal(move.state.players[1].cash, initialOwnerCash + 3);
+  assert.deepEqual(move.state.trail.at(-1).cashChanges, [{seat:0, delta:-3}, {seat:1, delta:3}]);
+  assert.equal(move.state.trail.at(-1).round, state.round);
   assert.match(move.events.join(''), /余款免收/);
 });
 

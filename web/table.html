@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#153e39">
   <title>鲸湾商街 · WhaleLife</title>
   <link rel="stylesheet" href="./board.css">
+  <link rel="stylesheet" href="./pawns.css">
   <link rel="stylesheet" href="./table.css">
   <script type="module" src="./table.js"></script>
 </head>
@@ -46,6 +47,7 @@
           <p class="introduction">从码头掷骰出发，挑一间小铺开张。回店扩建，让路过的客人成为你的生意。</p>
           <dl class="facts"><div><dt>棋盘</dt><dd id="site-count">—</dd></div><div><dt>赛程</dt><dd id="round-count">—</dd></div><div><dt>本钱</dt><dd id="starting-cash">—</dd></div></dl>
           <form id="start-form">
+            <div id="pawn-setup"><div id="pawn-picker"></div></div>
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
             <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
             <label class="field" id="context-field" hidden><span>局后带回会话</span><select name="contextMode" id="context-mode"><option value="summary">总结</option><option value="full">完整对局</option><option value="off">仅留本地</option></select></label>
@@ -63,16 +65,20 @@
             <div id="actions" class="action-list"></div>
             <div id="settlement" hidden></div>
           </section>
-          <div id="player-area"><h3>同桌店主</h3><div id="players"></div></div>
+          <div id="player-area">
+            <div class="roster-heading"><h3>同桌店主</h3><button type="button" id="change-pawns">棋子外观</button></div>
+            <div id="players"></div>
+          </div>
           <section id="chat-panel" class="chat-panel" aria-label="桌边聊天">
             <div class="chat-head">
-              <div class="chat-filters" role="group" aria-label="查看桌聊或动态">
-                <button type="button" id="chat-only" aria-controls="notes" aria-pressed="true">桌聊</button>
-                <button type="button" id="activity-only" aria-controls="notes" aria-pressed="false">动态</button>
+              <div class="chat-filters" role="group" aria-label="消息筛选">
+                <button type="button" id="notes-all" data-filter="all" aria-controls="notes" aria-pressed="true">综合</button>
+                <button type="button" id="chat-only" data-filter="chat" aria-controls="notes" aria-pressed="false">桌聊</button>
+                <button type="button" id="activity-only" data-filter="activity" aria-controls="notes" aria-pressed="false">动态</button>
               </div>
               <button type="button" id="chat-tools" title="打开完整桌聊与语音工具">完整桌聊</button>
             </div>
-            <ol id="notes" class="notes" tabindex="0" aria-label="桌聊消息" aria-live="polite" aria-relevant="additions"></ol>
+            <ol id="notes" class="notes" tabindex="0" aria-label="本桌全部消息" aria-live="polite" aria-relevant="additions"></ol>
             <form id="chat-compose" class="chat-form">
               <textarea id="chat-input" rows="1" maxlength="2000" required enterkeyhint="send"
                 aria-label="本桌公开消息" placeholder="和同桌聊两句…" title="回车发送，Shift + 回车换行"></textarea>
