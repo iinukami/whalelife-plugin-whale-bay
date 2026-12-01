@@ -16,7 +16,6 @@ const playing = byId('playing');
 const start = byId('start');
 const bots = byId('bot-count');
 const invite = byId('invite-whale');
-const context = byId('context-mode');
 const gameBoard = byId('game-board');
 const details = byId('tile-details');
 const notes = byId('notes');
@@ -35,7 +34,6 @@ let rosterKey = '';
 let actionKey = '';
 let controlsKey = '';
 let botChoice = false;
-let contextChoice = false;
 let dialogKind;
 let noteFilter = 'all';
 let processedEvents = 0;
@@ -46,6 +44,8 @@ let chatAttempt;
 let lastMatchId;
 let movingMatchId = null;
 let motionStep = null;
+let revealedAction = Infinity;
+const pendingNotes = new Map();
 let separateWindow;
 let windowCheck;
 let resumeQuietly = false;
@@ -102,9 +102,7 @@ function resumeWindow() {
   clearInterval(windowCheck);
   document.querySelector('.workspace').inert = false;
   byId('detached-note').hidden = true;
-  resumeQuietly = true;
-  boardKey = '';
-  void poll();
+  resumeTable();
 }
 
 function openSeparateWindow() {
@@ -196,11 +194,8 @@ function updateSetup() {
     bots.replaceChildren(...options);
   }
   if (limits && !botChoice) bots.value = String(invite.checked ? limits.defaultWithWhale : limits.defaultWithoutWhale);
-  if (!contextChoice && state?.settings) context.value = state.settings.contextMode || (state.settings.keepReflection === false ? 'off' : 'summary');
-  byId('context-field').hidden = !invite.checked;
   bots.disabled = busy || !limits;
   invite.disabled = busy || !info;
-  context.disabled = busy;
   byId('occupied').hidden = !blocked && Boolean(info || !state);
   byId('occupied').textContent = blocked ? '当前桌由《' + state.active.title + '》占用。' : !info ? '游戏暂未启用。' : '';
   start.disabled = busy || !info || Boolean(state.busy || blocked || (state.active && !fullySettled(state.active)));
@@ -235,7 +230,7 @@ function renderActions(match) {
     }
     return;
   }
-  const key = JSON.stringify([match.id, match.version, match.finished, match.reflectionStatus, mine, busy, state.busy, state.error]);
+  const key = JSON.stringify([match.id, match.version, match.finished, match.reflectionStatus, mine, busy, resumeQuietly, state.busy, state.error]);
   if (key === actionKey) return;
   actionKey = key;
   const actions = byId('actions');
@@ -245,7 +240,7 @@ function renderActions(match) {
       const control = button(choice.label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
       control.dataset.action = choice.id;
-      control.disabled = busy || state.busy;
+      control.disabled = busy || state.busy || resumeQuietly;
       actions.append(control);
     }
   }
@@ -329,6 +324,10 @@ gameBoard.addEventListener('whale-bay:motion', event => {
   if (!match || event.detail?.matchId !== match.id) return;
   movingMatchId = event.detail.active && !document.hidden ? match.id : null;
   motionStep = null;
+  if (movingMatchId) {
+    const newActions = match.events.slice(processedEvents).filter(note => note.kind === 'action').length;
+    revealedAction = match.view.seq - newActions;
+  } else revealNotes(Infinity);
   presentTurn(match);
 });
 
@@ -336,6 +335,11 @@ gameBoard.addEventListener('whale-bay:step', event => {
   const match = ownMatch();
   if (!match || event.detail?.matchId !== movingMatchId || match.id !== movingMatchId) return;
   motionStep = event.detail;
+  const {seq, phase} = motionStep;
+  if (Number.isInteger(seq)) {
+    const hasEvent = match.view.trail?.find(entry => entry.seq === seq)?.event;
+    revealNotes(phase === 'event' || (phase === 'land' && !hasEvent) ? seq : seq - 1);
+  }
   presentTurn(match);
 });
 
@@ -345,6 +349,7 @@ function render() {
     if (dialog.open) dialog.close();
     lastMatchId = match?.id;
     movingMatchId = null;
+    revealedAction = Infinity;
     chatAttempt = null;
     chatInput.value = '';
     resetNotes('all');
@@ -360,12 +365,17 @@ async function refresh() {
   const latest = await json(api);
   if (request !== sequence) return;
   state = latest;
+  if (resumeQuietly) {
+    const match = ownMatch();
+    boardKey = '';
+    if (match) drawMap(match, false);
+    resumeQuietly = false;
+  }
   render();
-  resumeQuietly = false;
 }
 
 async function send(command) {
-  if (busy || (command.op === 'action' && command.id === movingMatchId)) return false;
+  if (busy || (command.op === 'action' && (resumeQuietly || command.id === movingMatchId))) return false;
   busy = true;
   ++sequence;
   notice('');
@@ -414,6 +424,7 @@ function showHistory() {
 function resetNotes(filter) {
   noteFilter = filter;
   processedEvents = 0;
+  pendingNotes.clear();
   followNotes = true;
   notes.replaceChildren();
   const labels = { all:'本桌全部消息', chat:'桌聊消息', activity:'对局动态' };
@@ -421,6 +432,18 @@ function resetNotes(filter) {
   for (const control of document.querySelectorAll('.chat-filters [data-filter]')) {
     control.setAttribute('aria-pressed', String(control.dataset.filter === filter));
   }
+}
+
+function revealNotes(through) {
+  revealedAction = through;
+  let changed = false;
+  for (const [seq, row] of pendingNotes) {
+    if (seq > through) continue;
+    row.hidden = false;
+    pendingNotes.delete(seq);
+    changed = true;
+  }
+  if (changed && followNotes) notes.scrollTop = notes.scrollHeight;
 }
 
 function showNotes(filter) {
@@ -478,10 +501,21 @@ function updateNotes(match) {
   // Events are append-only. Append new rows so reading earlier messages never loses its place.
   if (processedEvents) rememberNotePosition();
   const rows = document.createDocumentFragment();
-  for (let i = processedEvents; i < match.events.length; i++) {
+  // Each action has one public note. Count backwards from the newest action so
+  // old saved games can keep their earlier notes. Chat remains visible as it arrives.
+  let seq = match.view.seq;
+  for (let i = match.events.length - 1; i >= processedEvents; i--) {
     const event = match.events[i];
     const category = event.kind === 'chat' ? 'chat' : 'activity';
-    if (noteFilter === 'all' || noteFilter === category) rows.append(noteRow(match, event));
+    if (noteFilter === 'all' || noteFilter === category) {
+      const row = noteRow(match, event);
+      if (event.kind === 'action' && seq > revealedAction) {
+        row.hidden = true;
+        pendingNotes.set(seq, row);
+      }
+      rows.prepend(row);
+    }
+    if (event.kind === 'action') seq--;
   }
   processedEvents = match.events.length;
   if (rows.childElementCount) {
@@ -551,13 +585,10 @@ chatInput.addEventListener('keydown', event => {
 });
 invite.addEventListener('change', updateSetup);
 bots.addEventListener('change', () => { botChoice = true; });
-context.addEventListener('change', () => { contextChoice = true; });
 byId('start-form').addEventListener('submit', e => {
   e.preventDefault();
   if (start.disabled) return;
-  const command = { op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } };
-  if (invite.checked) command.contextMode = context.value;
-  void send(command);
+  void send({ op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } });
 });
 
 async function poll() {
@@ -570,6 +601,16 @@ async function poll() {
   if (cycle === pollCycle && !separateWindow) pollTimer = setTimeout(poll, state?.busy ? 450 : 1450);
 }
 
+function resumeTable() {
+  if (separateWindow || document.hidden) return;
+  // The table may have advanced while it was out of view. Show that position
+  // once, then play the next foreground roll even when the version was unchanged.
+  resumeQuietly = true;
+  const match = ownMatch();
+  if (match) renderActions(match);
+  void poll();
+}
+
 installWindow();
 json('./preview.json').then(value => {
   preview = value;
@@ -580,13 +621,14 @@ json('./preview.json').then(value => {
   render();
 }).catch(error => notice(error.message));
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) poll();
+  if (!document.hidden) resumeTable();
   else {
     ++pollCycle;
+    ++sequence;
     clearTimeout(pollTimer);
     movingMatchId = null;
   }
 });
-window.addEventListener('pageshow', event => { if (event.persisted) poll(); });
+window.addEventListener('pageshow', event => { if (event.persisted) resumeTable(); });
 window.addEventListener('pagehide', () => { ++pollCycle; clearTimeout(pollTimer); });
 poll();

@@ -324,18 +324,20 @@ test('棋盘旁的桌聊可直接收发，保留草稿、阅读位置及重试�
       await notes.getByText(original, {exact:true}).waitFor();
       await notes.getByText(reply, {exact:true}).waitFor();
 
-      for (const [width, height] of [[1440,900], [1280,720], [390,844]]) {
+      for (const [width, height] of [[1440,900], [1280,720], [853,480], [390,844], [390,650]]) {
         await resizeTable(page, width, height);
         await page.evaluate(() => window.scrollTo(0, 0));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         await withinViewport(input, '聊天输入 ' + width);
         await withinViewport(submit, '发送 ' + width);
-        const latestIsVisible = await notes.getByText(reply, {exact:true}).evaluate(el => {
+        await withinViewport(page.locator('#game-board .wb-viewport'), '行棋区域 ' + width);
+        const messageBounds = await notes.getByText(reply, {exact:true}).evaluate(el => {
           const message = el.getBoundingClientRect();
           const list = el.closest('ol').getBoundingClientRect();
-          return message.top >= list.top - 1 && message.bottom <= list.bottom + 1;
+          return {top:message.top, bottom:message.bottom, listTop:list.top, listBottom:list.bottom};
         });
-        assert.ok(latestIsVisible, width + ' 宽下应完整显示最新消息的正文');
+        assert.ok(messageBounds.top >= messageBounds.listTop - 1 && messageBounds.bottom <= messageBounds.listBottom + 1,
+          width + '×' + height + ' 下应完整显示最新消息的正文 ' + JSON.stringify(messageBounds));
         await previewImage(page, 'harbour-chat-' + width);
         if (width === 1440) await previewImage(page.locator('.controls'), 'harbour-chat-sidebar');
       }

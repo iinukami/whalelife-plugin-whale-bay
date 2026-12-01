@@ -30,6 +30,7 @@ function observeBoard() {
       footfall:map.querySelector('.wb-footfall')?.dataset.tile,
       owned:[...map.querySelectorAll('.wb-owned')].map(el => Number(el.dataset.tile)),
       cash:[...map.querySelectorAll('.wb-float-cash')].map(el => [Number(el.parentElement.dataset.seat), el.textContent]),
+      shownActions:[...document.querySelectorAll('#notes [data-kind=action]:not([hidden]) .note-text')].map(el => el.textContent),
     });
   });
 }
@@ -105,6 +106,10 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       const {walk, motion} = await page.evaluate(() => ({walk:window.walk,motion:window.motion}));
       assert.deepEqual(motion, [true,false], '一次批量更新完整播完才交回操作');
       const steps = walk.filter(e => e.phase === 'step');
+      const actionNotes = final.events.filter(event => event.kind === 'action').map(event => event.text);
+      for (const step of steps)
+        assert.deepEqual(step.shownActions, actionNotes.slice(0, step.seq - 1), '抵达前，综合消息只显示已经演完的行动');
+      assert.deepEqual(await page.locator('#notes [data-kind=action]:visible .note-text').allTextContents(), actionNotes);
       const expected = frames.flatMap(f => (f.move?.path ?? []).map((tile, i) => [f.seat,tile,i+1,f.move.path.length]));
       assert.deepEqual(steps.map(e => [e.seat,e.tile,e.step,e.total]), expected);
       assert.ok(steps.every(e => e.actor === e.seat && Number(e.footfall) === e.tile));

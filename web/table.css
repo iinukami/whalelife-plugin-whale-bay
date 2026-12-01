@@ -104,7 +104,9 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .secondary:hover,.history-item:hover { background: #eae9d8 }
 .start-button,.full { justify-content: space-between; width: 100% }
 .start-button { min-height: 45px; padding-inline: 16px; font-size: 16px }
-#playing { height: 100%; display: flex; flex-direction: column; gap: clamp(13px,2vh,20px) }
+#playing { height: 100%; min-height:0; display:grid; grid-template-rows:minmax(0,max-content) minmax(140px,1fr); gap:clamp(8px,1.5vh,16px) }
+.turn-and-seats { min-height:0; display:flex; flex-direction:column; gap:10px; overflow:auto; scrollbar-width:thin }
+#playing .chat-panel { min-height:0; height:auto }
 .turn-panel { flex: none; display: grid; gap: 8px }
 .turn-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px }
 .turn-heading h2 { font-size: clamp(20px,1.7vw,27px); line-height: 1.35; letter-spacing: .015em; text-wrap: balance }
@@ -247,3 +249,30 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
   .start-button { min-height: 34px; padding-block: 5px }
 }
 @media (prefers-reduced-motion: reduce) { *,*::before,*::after { scroll-behavior: auto !important } }
+
+@media (max-height:600px) and (orientation:landscape) {
+  #playing { grid-template-rows:minmax(0,max-content) minmax(min(180px,55%),1fr) }
+}
+
+@media (max-width:698px) and (orientation:portrait) {
+  .game-window:has(#playing:not([hidden])) { height:calc(100dvh - 10px); min-height:0; overflow:hidden }
+  .maximized .game-window:has(#playing:not([hidden])) { height:100dvh }
+  .workspace:has(#playing:not([hidden])) { display:grid; min-height:0; grid-template-columns:100%; grid-template-rows: minmax(115px, min(43dvh, 92vw)) minmax(0,1fr) }
+  .workspace:has(#playing:not([hidden])) .map-section { display:grid; overflow:hidden; grid-template-rows:auto minmax(0,1fr) auto; gap:2px }
+  .workspace:has(#playing:not([hidden])) .map-surface { min-height:0 }
+  .map-surface #game-board:has(> .wb-playmap), #game-board > .wb-playmap { width:100%; height:100%; min-height:0 }
+  .workspace:has(#playing:not([hidden])) .controls { min-height:0; padding:7px 10px; overflow:hidden }
+  #playing { height:100%; gap:5px; grid-template-rows:minmax(0,max-content) minmax(min(166px,56%),1fr) }
+  .turn-and-seats { gap:5px }
+  #player-area { padding-top:4px }
+  #players .wb-seats { display:flex; gap:4px; overflow-x:auto; scrollbar-width:thin }
+  #players .wb-seat { flex:0 0 auto }
+  .turn-panel { gap:4px }
+  .chat-head { min-height:30px; margin:0 }
+  .tile-details { max-height:3.3em; overflow:auto }
+}
+@media (max-width:698px) and (max-height:720px) and (orientation:portrait) {
+  .workspace:has(#playing:not([hidden])) { grid-template-rows:minmax(115px,40dvh) minmax(0,1fr) }
+  #players .wb-seat { grid-template-columns:auto auto auto; grid-template-areas:"name role balance"; align-items:center }
+  #players .wb-seat-balance { padding:0 }
+}

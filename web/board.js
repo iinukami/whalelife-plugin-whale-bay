@@ -16,6 +16,7 @@ const landmarks = new Set([0, 6, 12, 18]);
 const scenes = new WeakMap();
 const movingScenes = new Set();
 let visibilityRevision = 0;
+let visibleSince = 0;
 // Percentage coordinates on the painted atlas. The main street crosses the central
 // bridges, with a waterborne return between the guesthouse and the home pier.
 const stops = [
@@ -219,6 +220,7 @@ function centerAt(scene, point, smooth = false) {
 }
 
 function cameraMode(scene, mode) {
+  if (scene.camera !== mode) scene.cameraRevision++;
   scene.camera = mode;
   scene.section.dataset.camera = mode;
   scene.section.classList.toggle('wb-zoomed', mode !== 'overview');
@@ -252,6 +254,16 @@ function newScene(board, details, match, preview) {
   canvas.height = 960;
   canvas.setAttribute('aria-hidden', 'true');
   stage.append(canvas);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const trace = document.createElementNS(svgNS, 'svg');
+  trace.setAttribute('class', 'wb-walk-trace');
+  trace.setAttribute('viewBox', '0 0 1500 1000');
+  trace.setAttribute('preserveAspectRatio', 'none');
+  trace.setAttribute('aria-hidden', 'true');
+  const line = document.createElementNS(svgNS, 'polyline');
+  line.setAttribute('vector-effect', 'non-scaling-stroke');
+  trace.append(line);
+  stage.append(trace);
   port.append(stage);
 
   const controls = element('div', 'wb-camera-tools');
@@ -268,7 +280,7 @@ function newScene(board, details, match, preview) {
   dice.hidden = true;
   dice.setAttribute('aria-hidden', 'true');
   const scene = {
-    board, details, section, stage, port, zoom, follow, toast, dice, canvas,
+    board, details, section, stage, port, zoom, follow, toast, dice, canvas, line, cameraRevision:0,
     matchId: match.id, match, preview, view: match.view,
     plots: match.view.board.slice(), point: null, propertySeat: null, generation: visibilityRevision,
     buttons: [], tokens: [], positions: [], selected: null,
@@ -438,7 +450,12 @@ function highlightActor(scene, seat) {
 }
 
 function clearTrail(scene) {
-  scene.buttons.forEach(button => button.classList.remove('wb-visited', 'wb-footfall', 'wb-new-shop'));
+  scene.line.removeAttribute('points');
+  scene.buttons.forEach(button => button.classList.remove('wb-visited', 'wb-footfall', 'wb-next-stop', 'wb-new-shop'));
+  for (const token of scene.tokens) {
+    token.style.removeProperty('--walk-lift');
+    token.querySelector('.wb-piece-name').textContent = token.title;
+  }
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -475,8 +492,12 @@ function cancelActiveAnimations() {
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) cancelActiveAnimations();
+  else visibleSince = Date.now();
 });
 window.addEventListener('pagehide', cancelActiveAnimations);
+window.addEventListener('pageshow', event => {
+  if (event.persisted) visibleSince = Date.now();
+});
 
 function cue(scene, kind) {
   if (!attached(scene) || document.hidden) return;
@@ -517,38 +538,78 @@ function showEvent(scene, entry) {
 
 function reportStep(scene, entry, phase, tile, step, total, text) {
   scene.board.dispatchEvent(new CustomEvent('whale-bay:step', { bubbles: true, detail: {
-    matchId:scene.matchId, seat:entry.seat, round:entry.round ?? scene.view.round,
+    matchId:scene.matchId, seq:entry.seq, seat:entry.seat, round:entry.round ?? scene.view.round,
     phase, tile, step, total, text,
   } }));
 }
 
-function movePoint(scene, token, x, y) {
-  scene.point = [x, y];
-  token.style.left = x + '%';
-  token.style.top = y + '%';
-  if (scene.camera === 'follow') centerAt(scene, scene.point);
+// Frame both ends of an ordinary block. A pawn can cross the screen before the
+// camera needs to pan. Long harbour crossings still keep the actor in view.
+function frameBlock(scene, destination) {
+  const {port, stage} = scene;
+  const before = [port.scrollLeft, port.scrollTop];
+  const size = [port.clientWidth, port.clientHeight];
+  const world = [stage.clientWidth, stage.clientHeight];
+  const after = destination.map((percent, axis) => {
+    const end = world[axis] * percent / 100;
+    const relative = (end - before[axis]) / size[axis];
+    if (relative >= (axis ? .31 : .23) && relative <= .78) return before[axis];
+    return Math.max(0, Math.min(world[axis] - size[axis], end - size[axis] * (axis ? .58 : .5)));
+  });
+  return {before, after, size, world, revision:scene.cameraRevision};
 }
 
-// Follow the same curved street as the pawn. Equal distances take equal time even
-// when the illustrator placed several bends close together in one block.
-function walkBlock(scene, token, points, duration, current) {
+function trackBlock(scene, framing, point, progress) {
+  const t = progress * progress * (3 - 2 * progress);
+  const [left, top] = point.map((percent, axis) => {
+    const {before, after, world, size} = framing;
+    const desired = before[axis] + (after[axis] - before[axis]) * t;
+    const where = world[axis] * percent / 100;
+    return Math.max(where - size[axis] * .88, Math.min(desired, where - size[axis] * (axis ? .22 : .12)));
+  });
+  scene.port.scrollTo({left, top, behavior:'instant'});
+}
+
+function tracePoint([x, y]) { return (x * 15).toFixed(1) + ',' + (y * 10).toFixed(1); }
+
+// Each block uses the printed street geometry. The arc lifts the piece itself
+// while its shadow, footprint and the visited route remain on the pavement.
+function walkBlock(scene, token, points, prefix, fast, current) {
   const {clientWidth, clientHeight} = scene.stage;
   const lengths = [0];
   for (let i = 1; i < points.length; i++) {
     const [x, y] = points[i - 1], [u, v] = points[i];
-    lengths.push(lengths[i - 1] + Math.hypot((u - x) * clientWidth, (v - y) * clientHeight));
+    lengths.push(lengths[i - 1] + Math.hypot((u - x) * clientWidth / 100, (v - y) * clientHeight / 100));
   }
+  const distance = lengths.at(-1);
+  const duration = (fast ? 260 : 355) + Math.min(fast ? 480 : 770, distance * (fast ? .72 : .96));
+  const path = points.map(tracePoint);
+  const destination = points.at(-1);
+  let frame = frameBlock(scene, destination);
+  let progressStart = 0;
   const start = performance.now();
   return new Promise(resolve => {
     function advance(now) {
       if (!current()) { resolve(); return; }
       const progress = Math.min(1, Math.max(0, (now - start) / duration));
-      const distance = progress * lengths.at(-1);
+      const travelled = progress * distance;
       let i = 1;
-      while (i < lengths.length - 1 && distance > lengths[i]) i++;
-      const fraction = (distance - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
+      while (i < lengths.length - 1 && travelled > lengths[i]) i++;
+      const fraction = (travelled - lengths[i - 1]) / (lengths[i] - lengths[i - 1] || 1);
       const [x, y] = points[i - 1], [u, v] = points[i];
-      movePoint(scene, token, x + (u - x) * fraction, y + (v - y) * fraction);
+      const point = [x + (u - x) * fraction, y + (v - y) * fraction];
+      scene.point = point;
+      token.style.left = point[0] + '%';
+      token.style.top = point[1] + '%';
+      token.style.setProperty('--walk-lift', (-Math.sin(progress * Math.PI) * (fast ? 10 : 16)).toFixed(2) + 'px');
+      scene.line.setAttribute('points', prefix.concat(path.slice(1,i), tracePoint(point)).join(' '));
+      if (scene.camera === 'follow') {
+        if (frame.revision !== scene.cameraRevision) {
+          frame = frameBlock(scene, destination);
+          progressStart = progress;
+        }
+        trackBlock(scene, frame, point, (progress - progressStart) / (1 - progressStart || 1));
+      }
       if (progress === 1) resolve();
       else requestAnimationFrame(advance);
     }
@@ -598,7 +659,10 @@ async function travel(scene, entry, epoch) {
   highlightActor(scene, seat);
   scene.point = stops[tile];
   clearTrail(scene);
-  if (scene.camera === 'follow') centerAt(scene, scene.point, !reduced);
+  if (scene.camera === 'follow') {
+    const {before, after} = frameBlock(scene, scene.point);
+    if (before[0] !== after[0] || before[1] !== after[1]) centerAt(scene, scene.point);
+  }
   if (move) {
     scene.toast.hidden = true;
     const token = scene.tokens[seat];
@@ -612,20 +676,36 @@ async function travel(scene, entry, epoch) {
       reportStep(scene, entry, 'roll', tile, 0, total, player + '从' + nameAt(tile) + way + '。');
       if (move.kind === 'ferry' || move.kind === 'bridge') cue(scene, move.kind);
     }
-    if (!reduced) await sleep(fast ? 210 : 440);
+    await sleep(fast ? 330 : 530);
     if (!current()) return;
     scene.dice.classList.remove('rolling');
     token?.classList.add('wb-moving');
     scene.buttons[tile]?.classList.add('wb-visited');
+    const trace = [tracePoint(stops[tile])];
+    const label = token.querySelector('.wb-piece-name');
     for (let i = 0; i < total; i++) {
       const to = move.path[i];
       if (!current()) return;
-      if (!reduced && token) {
-        const points = bearing(tile, to);
-        await walkBlock(scene, token, points, (fast ? 155 : 245) + Math.min(145, (points.length - 2) * 24), current);
+      const points = bearing(tile, to);
+      const next = scene.buttons[to];
+      next.classList.add('wb-next-stop');
+      label.textContent = player + ' · ' + (i + 1) + '/' + total + ' 步';
+      if (reduced) {
+        // Keep each stop on screen for a beat without bobbing the piece or sweeping the map.
+        await sleep(fast ? 275 : 390);
         if (!current()) return;
-        cue(scene, 'step');
+        if (scene.camera === 'follow') {
+          const framing = frameBlock(scene, stops[to]);
+          trackBlock(scene, framing, stops[to], 1);
+        }
+      } else {
+        await walkBlock(scene, token, points, trace, fast, current);
+        if (!current()) return;
       }
+      cue(scene, 'step');
+      next.classList.remove('wb-next-stop');
+      trace.push(...points.slice(1).map(tracePoint));
+      scene.line.setAttribute('points', trace.join(' '));
       scene.buttons[tile]?.classList.remove('wb-footfall');
       scene.buttons[to].classList.add('wb-visited', 'wb-footfall');
       scene.positions[seat] = to;
@@ -633,16 +713,16 @@ async function travel(scene, entry, epoch) {
       scene.point = stops[to];
       tile = to;
       reportStep(scene, entry, 'step', tile, i + 1, total, player + '走到' + nameAt(tile) + ' · ' + (i + 1) + '/' + total + ' 步');
-      if (!reduced && !fast && i + 1 < total) await sleep(55);
+      if (!reduced && i + 1 < total) await sleep(fast ? 80 : 150);
     }
     token?.classList.remove('wb-moving');
     if (!current()) return;
     if (total) {
-      if (scene.camera === 'follow') centerAt(scene, stops[tile]);
+      label.textContent = player + ' · 抵达';
       cue(scene, 'land');
       if (scene.camera !== 'browse') selectStop(scene, tile);
       reportStep(scene, entry, 'land', tile, total, total, player + '停在' + nameAt(tile) + '。');
-      if (!reduced) await sleep(fast ? 140 : 275);
+      await sleep(fast ? 255 : 460);
     }
   }
   if (!current()) return;
@@ -655,7 +735,7 @@ async function travel(scene, entry, epoch) {
     if (result) scene.toast.append(element('span', 'wb-ticket-amounts', result));
     reportStep(scene, entry, 'event', entry.event.tile, total, total, result || entry.event.body);
   }
-  if (scene.queue.length && !reduced) await sleep(entry.event ? fast ? 340 : 620 : 160);
+  if (scene.queue.length) await sleep(entry.event ? fast ? 340 : 620 : 160);
 }
 
 function syncScene(scene, selectCurrent = false) {
@@ -663,6 +743,7 @@ function syncScene(scene, selectCurrent = false) {
   syncPlots(scene);
   highlightActor(scene, view.current);
   positionPawns(scene, view.players.map(p => p.position));
+  for (const token of scene.tokens) token.querySelector('.wb-piece-name').textContent = token.title;
   scene.point = null;
   if (scene.camera === 'follow') centerAt(scene, actorPoint(scene), !selectCurrent);
   if (scene.selected == null || scene.camera === 'follow') {
@@ -710,8 +791,16 @@ export function renderBoard({ match, board, details, preview = false, live = boa
   const seq = view.seq ?? 0;
   const changes = (view.trail ?? []).filter(item => item.seq > (scene.lastSeq ?? seq));
   const gap = seq > scene.lastSeq && changes[0]?.seq !== scene.lastSeq + 1;
+  // A host may deduplicate the identical snapshot when its tab returns to the
+  // foreground. Do not consume its next *new* roll as a background update.
+  let missedWhileHidden = scene.generation !== visibilityRevision;
+  if (missedWhileHidden && changes.length && visibleSince) {
+    const actions = (match.events || []).filter(note => note.kind === 'action').slice(-changes.length);
+    if (actions.length === changes.length && actions.every(note => Date.parse(note.at) >= visibleSince))
+      missedWhileHidden = false;
+  }
   const reset = fresh || preview || !live || document.hidden || scene.lastSeq == null ||
-    scene.generation !== visibilityRevision || seq < scene.lastSeq || gap;
+    missedWhileHidden || seq < scene.lastSeq || gap;
   scene.generation = visibilityRevision;
   scene.lastSeq = seq;
   if (reset) {

@@ -36,6 +36,11 @@
 .wb-zoomed .wb-viewport:active { cursor: grabbing }
 .wb-zoomed .wb-atlas { position: relative; left: 0; top: 0; width: max(155cqw,230cqh); transform: none }
 .wb-routes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+.wb-walk-trace {
+  position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1;
+  fill:none; stroke:#ffed86; stroke-width:4px; stroke-linejoin:round; stroke-linecap:round;
+  filter:drop-shadow(0 1px 1px #38260b);
+}
 .wb-tile {
   position: absolute;
   z-index: 2;
@@ -115,6 +120,10 @@
 @keyframes wb-put-up { 0% {transform:translate(-50%,-8px) scale(.8);opacity:.4} 60% {transform:translate(-50%,1px) scale(1.08)} }
 .wb-visited .wb-disc { box-shadow: 0 0 0 2px #fff5b4,0 0 0 4px #bd7929 }
 .wb-footfall .wb-disc { background:#70411c; box-shadow: 0 0 0 3px #fff2a0,0 0 0 6px #b56f24a6 }
+.wb-next-stop .wb-disc::after {
+  content:""; position:absolute; inset:-5px; border:2px dashed #fff5b7; border-radius:50%;
+  box-shadow:0 0 0 2px #795b29;
+}
 .wb-owner[data-seat="0"], .wb-piece[data-seat="0"], .wb-pawn[data-seat="0"] { --seat: #bd4937 }
 .wb-owner[data-seat="1"], .wb-piece[data-seat="1"], .wb-pawn[data-seat="1"] { --seat: #275a9d }
 .wb-owner[data-seat="2"], .wb-piece[data-seat="2"], .wb-pawn[data-seat="2"] { --seat: #653f88 }
@@ -127,6 +136,12 @@
   width:clamp(24px,3.9cqw,45px); height:clamp(24px,3.9cqw,45px); transform:translateX(-50%);
   filter:drop-shadow(0 2px 1px #34281790); transition:left .15s;
 }
+.wb-current::before {
+  content:""; position:absolute; width:clamp(24px,4.4cqw,48px); height:clamp(9px,1.5cqw,15px);
+  left:var(--fan); bottom:1px; transform:translateX(-50%); border-radius:50%;
+  border:2px solid #fff0ad; background:#163e41cf; box-shadow:0 1px 2px #342817b3;
+}
+.wb-current .wb-piece-body { filter:drop-shadow(1px 0 0 #fff7e5) drop-shadow(-1px -1px 0 #fff7e5) drop-shadow(0 3px 2px #263234b0) }
 .wb-piece-body .harbour-pawn,.wb-pawn .harbour-pawn { width:100%; height:100%; display:block }
 .wb-piece-body::after {
   content:""; position:absolute; bottom:-3px; left:calc(50% - 4px);
@@ -143,8 +158,8 @@
 .wb-float-cash { z-index:3; bottom:calc(clamp(35px,5cqw,56px) + 25px); background:#266340; font-size:16px; animation:wb-income 1.6s ease-out forwards }
 .wb-float-cash[data-flow=out] { background:#93422b }
 @keyframes wb-income { 0% {opacity:.3} 15%,70% {opacity:1} to {opacity:0;transform:translate(-50%,-12px)} }
-.wb-moving .wb-piece-body { animation:wb-hop .24s ease-in-out infinite alternate }
-@keyframes wb-hop { to { transform: translate(-50%,-5px) rotate(-5deg) } }
+.wb-moving .wb-piece-body { transform:translate(-50%,var(--walk-lift,0px)) scale(1.09); transform-origin:center bottom }
+.wb-moving .wb-piece-name { display:block; transform:translate(-50%,var(--walk-lift,0px)); background:#153f3c; color:#fff4c8; font-size:13px }
 .wb-route-key, .wb-zoom, .wb-spur-label { font-family: "Microsoft YaHei",sans-serif; }
 .wb-route-key {
   position: absolute; bottom: 2.1%; left: 1.5%; display: flex; gap: .75em; align-items:center;
@@ -240,4 +255,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .wb-map *, .wb-map *::before, .wb-map *::after { animation-duration:.001ms !important; animation-iteration-count:1 !important;transition-duration:.001ms !important; }
+  .wb-moving .wb-piece-body {transform:translateX(-50%)}
+  .wb-float-cash {animation:none !important; opacity:1}
 }

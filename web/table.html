@@ -50,24 +50,25 @@
             <div id="pawn-setup"><div id="pawn-picker"></div></div>
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
             <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
-            <label class="field" id="context-field" hidden><span>局后带回会话</span><select name="contextMode" id="context-mode"><option value="summary">总结</option><option value="full">完整对局</option><option value="off">仅留本地</option></select></label>
             <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
           </form>
           <p id="occupied" class="message" hidden></p>
         </section>
         <section id="playing" class="control-panel" hidden>
-          <section class="turn-panel" aria-labelledby="turn-label">
-            <div class="turn-heading">
-              <h2 id="turn-label">本回合</h2>
-              <p class="turn-round" id="turn-round"></p>
+          <div class="turn-and-seats">
+            <section class="turn-panel" aria-labelledby="turn-label">
+              <div class="turn-heading">
+                <h2 id="turn-label">本回合</h2>
+                <p class="turn-round" id="turn-round"></p>
+              </div>
+              <p id="turn-copy" class="turn-copy" aria-live="polite"></p>
+              <div id="actions" class="action-list"></div>
+              <div id="settlement" hidden></div>
+            </section>
+            <div id="player-area">
+              <div class="roster-heading"><h3>同桌店主</h3><button type="button" id="change-pawns">棋子外观</button></div>
+              <div id="players"></div>
             </div>
-            <p id="turn-copy" class="turn-copy" aria-live="polite"></p>
-            <div id="actions" class="action-list"></div>
-            <div id="settlement" hidden></div>
-          </section>
-          <div id="player-area">
-            <div class="roster-heading"><h3>同桌店主</h3><button type="button" id="change-pawns">棋子外观</button></div>
-            <div id="players"></div>
           </div>
           <section id="chat-panel" class="chat-panel" aria-label="桌边聊天">
             <div class="chat-head">
