@@ -14,6 +14,8 @@ const dialogBody = byId('dialog-body');
 const setup = byId('setup');
 const playing = byId('playing');
 const start = byId('start');
+const rollPrompt = byId('roll-prompt');
+const bagButton = byId('bag-open');
 const bots = byId('bot-count');
 const invite = byId('invite-whale');
 const gameBoard = byId('game-board');
@@ -35,6 +37,7 @@ let actionKey = '';
 let controlsKey = '';
 let botChoice = false;
 let dialogKind;
+let bagKey = '';
 let noteFilter = 'all';
 let processedEvents = 0;
 let followNotes = true;
@@ -212,6 +215,8 @@ function drawMap(match, isPreview) {
 }
 
 function showSetup() {
+  rollPrompt.hidden = true;
+  bagButton.hidden = true;
   playing.hidden = true;
   setup.hidden = false;
   textIfChanged(byId('map-mode'), '开局预览');
@@ -219,9 +224,69 @@ function showSetup() {
   updateSetup();
 }
 
+function isBagAction(id) {
+  return id.startsWith('stock-') || id.startsWith('use-');
+}
+
+function playChoice(id, fromBag = false) {
+  const match = ownMatch();
+  if (!match || match.finished || busy || state.busy || resumeQuietly || movingMatchId === match.id ||
+      match.view.players[match.view.current]?.role !== 'human' || !match.view.actions.some(choice => choice.id === id)) return;
+  if (fromBag && id.startsWith('use-')) dialog.close();
+  void send({op:'action', id:match.id, version:match.version, action:id});
+}
+
+function renderBag() {
+  const match = ownMatch();
+  if (!match || match.finished) { dialog.close(); return; }
+  const {view} = match;
+  const me = view.players.find(player => player.role === 'human');
+  if (!me) { dialog.close(); return; }
+  const moving = movingMatchId === match.id;
+  const canAct = view.current === me.seat && !busy && !state.busy && !resumeQuietly && !moving;
+  const key = JSON.stringify([match.id, match.version, canAct, moving]);
+  if (key === bagKey) return;
+  bagKey = key;
+  if (moving) {
+    dialogBody.replaceChildren(element('p', '正在走棋，收支结清后显示背包。', 'bag-balance'));
+    return;
+  }
+  const stock = element('div', null, 'bag-stock');
+  dialogBody.replaceChildren(element('p', '余额 ' + me.cash + ' 贝币 · 掷骰前可买一件道具', 'bag-balance'), stock);
+  for (const item of view.items || []) {
+    const row = element('section', null, 'bag-item');
+    row.dataset.item = item.id;
+    const heading = element('h3', item.name);
+    heading.append(element('small', '持有 ' + (me.inventory?.[item.id] ?? 0)));
+    const controls = element('div', null, 'bag-actions');
+    const add = button('买入 · ' + item.price + ' 贝币', 'secondary', () => playChoice('stock-' + item.id, true));
+    add.dataset.action = 'stock-' + item.id;
+    add.disabled = !canAct || !view.actions.some(choice => choice.id === add.dataset.action);
+    controls.append(add);
+    const uses = view.actions.filter(choice => choice.id === 'use-' + item.id || choice.id.startsWith('use-' + item.id + '-'));
+    const choices = item.id === 'compass' ? element('select') : null;
+    if (choices) {
+      choices.setAttribute('aria-label', item.name + '步数');
+      for (const choice of uses) choices.add(new Option(choice.id.split('-').at(-1) + ' 格', choice.id));
+      if (!uses.length) choices.add(new Option('选择步数', ''));
+      choices.disabled = !canAct || !uses.length;
+      controls.append(choices);
+    }
+    const use = button('使用并走棋', 'primary', () => playChoice(choices?.value || uses[0]?.id, true));
+    use.disabled = !canAct || !uses.length;
+    controls.append(use);
+    row.append(heading, element('p', item.description), controls);
+    stock.append(row);
+  }
+}
+
 function renderActions(match) {
   const view = match.view;
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
+  const available = mine && !match.finished && !busy && !state.busy && !resumeQuietly && movingMatchId !== match.id;
+  rollPrompt.hidden = !available || !view.actions.some(choice => choice.id === 'roll');
+  bagButton.hidden = !view.items?.length || match.finished;
+  bagButton.disabled = movingMatchId === match.id || busy || resumeQuietly;
   if (movingMatchId === match.id) {
     if (actionKey !== 'moving') {
       actionKey = 'moving';
@@ -237,6 +302,7 @@ function renderActions(match) {
   actions.replaceChildren();
   if (mine && !match.finished) {
     for (const [i, choice] of view.actions.entries()) {
+      if (choice.id === 'roll' || isBagAction(choice.id)) continue;
       const control = button(choice.label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
       control.dataset.action = choice.id;
@@ -294,7 +360,7 @@ function presentTurn(match) {
   textIfChanged(byId('map-mode'), match.finished ? '已打烊' : '营业中');
   textIfChanged(byId('turn-round'), '第 ' + view.round + ' / ' + view.rounds + ' 轮' + (view.phase === 'event' ? '　·　港湾事件' : ''));
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
-  const phases = { roll:'轮到你掷骰', route:'选择路线', buy:'要开这家店吗？', upgrade:'要扩建店铺吗？', event:view.lastEvent?.title || '街头抉择' };
+  const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', event:view.lastEvent?.title || '街头抉择' };
   textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
   let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
   if (match.finished && view.players.length > 1) {
@@ -329,6 +395,7 @@ gameBoard.addEventListener('whale-bay:motion', event => {
     revealedAction = match.view.seq - newActions;
   } else revealNotes(Infinity);
   presentTurn(match);
+  if (dialog.open && dialogKind === 'bag') renderBag();
 });
 
 gameBoard.addEventListener('whale-bay:step', event => {
@@ -357,6 +424,7 @@ function render() {
   if (match) renderGame(match);
   else showSetup();
   if (dialog.open && dialogKind === 'setup') updateSetup();
+  if (dialog.open && dialogKind === 'bag') renderBag();
 }
 
 async function refresh() {
@@ -562,6 +630,14 @@ byId('rules-button').addEventListener('click', () => {
   dialogKind = 'rules';
   showDialog('玩法');
   dialogBody.append(element('p', ownMatch()?.view.rules || preview?.rules || '正在读取游戏规则…'));
+});
+byId('roll-dice').addEventListener('click', () => playChoice('roll'));
+bagButton.addEventListener('click', () => {
+  if (!ownMatch()?.view.items?.length) return;
+  dialogKind = 'bag';
+  bagKey = '';
+  showDialog('我的背包');
+  renderBag();
 });
 byId('history-button').addEventListener('click', showHistory);
 byId('change-pawns').addEventListener('click', () => {

@@ -146,7 +146,7 @@ test('从宿主进入大窗口，切换尺寸、静音及掷骰后仍在同一�
       assert.equal(await sound.getAttribute('aria-pressed'), 'true');
       await page.locator('#bot-count').selectOption('0');
       await start.click();
-      const roll = page.locator('#actions button').first();
+      const roll = page.getByRole('button', {name:'掷骰子', exact:true});
       await roll.waitFor({state:'visible'});
       const first = (await json(api)).active;
       assert.ok(first);

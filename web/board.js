@@ -11,7 +11,7 @@ const descriptions = {
   market: '抵达集市可领取经营收益。',
   event: '在这处地标会遇到港湾事件。',
 };
-const marks = { reward: '收款', cost: '支出', rent: '店费', buy: '开店', upgrade: '扩建', choice: '港湾事件', market: '赶集', pier: '回港' };
+const marks = { reward: '收款', cost: '支出', rent: '租金', buy: '开店', buyout: '收购', upgrade: '扩建', supplies:'补给', choice: '港湾事件', market: '赶集', pier: '回港' };
 const landmarks = new Set([0, 6, 12, 18]);
 const scenes = new WeakMap();
 const movingScenes = new Set();
@@ -38,6 +38,94 @@ const bends = {
 };
 const bearing = (from, to) => [stops[from], ...(bends[from + '/' + to] || []), stops[to]];
 
+// Roof silhouettes, shop colours and the pictograms painted on the front wall.
+// The ground floor stays at the street even as the upper storeys grow.
+const shopfronts = {
+  1:  ['kiosk', '#378a92', 'M2 4h12v2a2 2 0 0 0 0 4v2H2v-2a2 2 0 0 0 0-4z M10 5v2m0 2v2'],
+  2:  ['awning', '#c56041', 'M4 14 12 2 M4 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M8 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
+  4:  ['awning', '#4d9bad', 'M3 8h10L8 15z M4 8a4 4 0 1 1 8 0'],
+  5:  ['gable', '#ba7445', 'M2 9C2 5 5 3 9 3c4 0 5 3 5 6l-1 3H3z M6 5l1 3m3-4 1 3'],
+  7:  ['awning', '#af6481', 'M8 10v5m0-3 3-2 M8 4C3-1 2 6 5 7c-4 3 2 6 3 2 3 4 7 0 3-2 4-2 1-7-3-3z'],
+  9:  ['shed', '#45816e', 'M2 2h12L10 13H6z M4 3l6 8m1-8L6 10m-2-4h8m-7 3h6'],
+  10: ['gable', '#976b43', 'M4 3h8m-2 1v2c5 2 4 7 1 8H5C2 11 3 8 6 6V4 M5 9h6'],
+  11: ['awning', '#4b8597', 'M2 7h12c-1 6-11 6-12 0z M5 14h6 M7 4l3-3m1 3 3-3'],
+  13: ['gable', '#657ba3', 'M1 4c3-1 5 0 7 2 2-2 5-3 7-2v8c-3-1-5 0-7 2-2-2-4-3-7-2z M8 6v8'],
+  14: ['shed', '#529692', 'M5 2h6l-1 4 3 5-5 3-5-3 3-5z M6 7h4'],
+  16: ['kiosk', '#819157', 'M2 7h9v3c-1 4-8 4-9 0z M11 8h3c1 3-1 4-3 4 M3 15h9 M5 5c-2-2 2-2 0-4'],
+  17: ['gable', '#85769a', 'M1 5h4l1-2h5l1 2h3v8H1z M6 9a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0'],
+  19: ['kiosk', '#9c647b', 'M8 2a6 6 0 1 0 .1 0z M8 6a2 2 0 1 0 .1 0z M3 9q0 2 2 3'],
+  21: ['shed', '#a66c50', 'M3 2l9 12 M13 2 4 14 M3 10a2 2 0 1 0 .1 0z M12 10a2 2 0 1 0 .1 0z'],
+  22: ['gable', '#6d8e9d', 'M5 2h6l-2 4c7 4 4 8-1 8s-8-4-1-8z M4 9h8'],
+  23: ['inn', '#8c6c91', 'M2 3v11m12-6v6 M2 10h12V7H7v3 M4 6h2v2H4z'],
+};
+
+function paintStorefront(canvas, tile, ownerColor, mine) {
+  const level = tile.level || 0;
+  const appearance = [level, ownerColor, mine].join('/');
+  if (canvas.dataset.appearance === appearance) return;
+  canvas.dataset.appearance = appearance;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(2,0,0,2,0,0);
+  ctx.clearRect(0,0,48,52);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  const [roof, trim, emblem] = shopfronts[tile.id] || shopfronts[1];
+  const ink = '#364840';
+  function paint(path, fill, outline = ink, width = 1.35) {
+    const shape = new Path2D(path);
+    if (fill) { ctx.fillStyle = fill; ctx.fill(shape); }
+    if (outline) { ctx.strokeStyle = outline; ctx.lineWidth = width; ctx.stroke(shape); }
+  }
+  paint('M3 45 36 44l9 3-7 3H8z', '#333c3966', null);
+  paint('M7 33h27l7-4v15l-7 3H7z', '#edd7a5');
+  paint('M34 32l7-3v15l-7 3z', '#a99971');
+  paint('M5 45h30l8-3v3l-8 3H5z', ownerColor || '#8b7759');
+  // The two upper storeys have physical windows, in addition to the level on the sign.
+  const extra = Math.max(0, level - 1) * 4;
+  if (extra) {
+    ctx.fillStyle = '#f6e4b8';
+    ctx.fillRect(7, 22-extra, 27, 11+extra);
+    paint('M7 ' + (22-extra) + 'v11h27V' + (22-extra), null);
+    ctx.fillStyle = '#45665f';
+    for (let i=0;i<level-1;i++) for (let x=11;x<32;x+=7) ctx.fillRect(x, 28-i*4, 4, 2.5);
+  }
+  ctx.save();
+  ctx.translate(0,-extra);
+  if (roof === 'awning') {
+    paint('M5 30 9 19l27-2 6 8-8 6z', trim);
+    for (const x of [9,19,29]) paint('M'+x+' 29l3-9 4-.3-2 9z', '#fff1c9', null);
+    paint('M5 29h29l8-4v4l-8 4H5z', trim);
+  } else if (roof === 'shed') {
+    paint('M7 29V18l8 4v-8l9 6v-8l11 7 6-2v13l-7 3z', trim);
+    paint('M10 22l3 2m5-5 4 3m5-4 5 3', null, '#fff0c9');
+  } else if (roof === 'inn') {
+    paint('M4 31 10 15l22-3 9 9 2 6-9 4z', trim);
+    paint('M13 25v-5l3-3 3 2v5z M24 24v-6l3-3 3 3v5z', '#fff2c8');
+  } else if (roof === 'kiosk') {
+    paint('M3 29 11 24l9-11 12 5 4 5 8 2-10 6z', trim);
+    paint('M20 14l-4 11m5-11 7 10', null, '#fff0c9');
+    paint('M20 13v-3', null, ink, 2);
+  } else {
+    paint('M4 29 17 15l13-2 13 11-9 6-16-12-9 12z', trim);
+    paint('M10 30l8-10 11 10z', '#f8e3b2');
+    paint('M16 26h4', null, trim, 2);
+  }
+  ctx.restore();
+  paint('M24 45V34l7-1v12z', '#3d605d');
+  paint('M26 36h3v4h-3z', '#b1d0bb', null);
+  paint('M8 33h15v11H8z', '#fff4cf', '#8c785b', .9);
+  ctx.save(); ctx.translate(9,32.4); ctx.scale(.78,.78);
+  paint(emblem, null, '#394f49', 1.65);
+  ctx.restore();
+  if (ownerColor) {
+    const y = 10-extra;
+    paint('M32 19V'+y, null, ink, 1.8);
+    paint('M32 '+y+'h12l-3 3 3 3H32z', ownerColor, '#fff5cd', 1.1);
+    if (mine) paint('M34 '+(y+2.8)+'l1.4 1.4 3-2.8', null, '#fff9dc', 1.3);
+  }
+}
+
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className)
@@ -55,9 +143,35 @@ function pawn(match, seat) {
   return p;
 }
 
+function setShopCount(slot, count, name, matchId) {
+  if (!Number.isInteger(count) || slot.dataset.count === String(count)) return;
+  slot.dataset.count = count;
+  if (!count) {
+    slot.replaceChildren(document.createTextNode('0 铺'));
+    return;
+  }
+  let button = slot.querySelector('button');
+  if (!button) {
+    button = element('button', 'wb-shop-count');
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const boards = [...slot.ownerDocument.querySelectorAll('.wb-playmap')].map(map => scenes.get(map.parentElement))
+        .filter(item => item?.matchId === matchId);
+      const scene = boards.find(item => item.live) ?? boards[0];
+      if (scene) openProperties(scene, Number(slot.dataset.shopSeat));
+    });
+    slot.replaceChildren(button);
+  }
+  button.textContent = count + ' 铺';
+  button.setAttribute('aria-label', '在地图上查看' + name + '的 ' + count + ' 家店铺');
+}
+
 export function renderPlayers({ match, root }) {
   const { players, current } = match.view;
   const strip = element('div', 'wb-seats');
+  strip.dataset.matchId = match.id;
+  const scene = [...root.ownerDocument.querySelectorAll('.wb-playmap')].map(map => scenes.get(map.parentElement))
+    .find(item => item?.live && item.matchId === match.id);
   players.forEach((player, seat) => {
     const card = element('div', 'wb-seat');
     if (!match.finished && seat === current)
@@ -65,23 +179,15 @@ export function renderPlayers({ match, root }) {
     const heading = element('div', 'wb-seat-heading');
     heading.append(pawn(match, seat), element('strong', 'wb-seat-name', player.name));
     const balance = element('p', 'wb-seat-balance');
-    balance.append(element('b', '', player.cash), document.createTextNode(' 贝币'));
-    if (player.shopCount > 0) {
-      const shops = element('button', 'wb-shop-count', player.shopCount + ' 铺');
-      shops.type = 'button';
-      shops.setAttribute('aria-label', '在地图上查看' + player.name + '的 ' + player.shopCount + ' 家店铺');
-      shops.addEventListener('click', () => {
-        for (const map of root.ownerDocument.querySelectorAll('.wb-map')) {
-          const scene = scenes.get(map.parentElement);
-          if (scene?.matchId === match.id && !scene.preview) {
-            openProperties(scene, seat);
-            break;
-          }
-        }
-      });
+    const cash = element('b', '', scene?.balances[seat] ?? player.cash);
+    cash.dataset.cashSeat = seat;
+    balance.append(cash, document.createTextNode(' 贝币'));
+    const count = scene ? scene.plots.filter(plot => plot.owner === seat).length : player.shopCount;
+    if (Number.isInteger(count)) {
+      const shops = element('span');
+      shops.dataset.shopSeat = seat;
+      setShopCount(shops, count, player.name, match.id);
       balance.append(document.createTextNode(' · '), shops);
-    } else if (player.shopCount === 0) {
-      balance.append(document.createTextNode(' · 0 铺'));
     }
     card.append(heading, balance);
     const benefits = [
@@ -97,7 +203,8 @@ export function renderPlayers({ match, root }) {
   root.replaceChildren(strip);
 }
 
-function drawRoutes(canvas, view) {
+function drawRoutes(scene) {
+  const {canvas, view, match, plots} = scene;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -129,6 +236,11 @@ function drawRoutes(canvas, view) {
   const water = [['#164551cc', 8], ['#fff1bf', 3.6, [8, 9]]];
   for (let i = 0; i < stops.length; i++) {
     const next = (i + 1) % stops.length;
+    const tile = plots[i];
+    if (tile.owner != null && tile.chain?.includes(next) && plots[next].owner === tile.owner) {
+      // A coloured sidewalk follows the actual street connecting the two storefronts.
+      ink(bearing(i,next), [['#533f30', 25], ['#ffedbe', 22], [pawnForSeat(match, tile.owner).color, 18]]);
+    }
     ink(bearing(i, next), next === 0 ? water : lane);
   }
   for (const route of view.routes || []) {
@@ -160,10 +272,14 @@ function placeDescription(tile, players, view) {
   let text = descriptions[tile.kind] || '';
   if (tile.kind === 'shop') {
     if (tile.owner == null)
-      text = '空铺 · 售价 ' + tile.price + ' 贝币 · 基础店费 ' + tile.rent + ' 贝币';
-    else
-      text = (players[tile.owner]?.name || '店主') + '的店 · ' + tile.level + ' 级 · 店费 ' + tile.rent + ' 贝币'
-        + (tile.upgradeCost > 0 ? ' · 扩建 ' + tile.upgradeCost + ' 贝币' : '');
+      text = '空铺 · 售价 ' + tile.price + ' 贝币 · 单铺租金 ' + tile.rent + ' 贝币';
+    else {
+      text = (players[tile.owner]?.name || '店主') + '的店 · ' + tile.level + ' 级 · 单铺租金 ' + tile.rent + ' 贝币';
+      if (tile.chain?.length > 1)
+        text += ' · ' + tile.chain.length + ' 家连铺合收 ' + tile.chainRent + ' 贝币';
+      if (tile.buyoutPrice > 0) text += ' · 收购价 ' + tile.buyoutPrice + ' 贝币';
+      if (tile.upgradeCost > 0) text += ' · 扩建 ' + tile.upgradeCost + ' 贝币';
+    }
   }
   const route = view.routes?.find(r => r.from === tile.id);
   if (!route) return text;
@@ -183,6 +299,8 @@ function selectStop(scene, index) {
   const area = element('span', 'wb-detail-area', tile.group || kindNames[tile.kind]);
   const terms = element('span', 'wb-detail-terms', placeDescription(tile, scene.view.players, scene.view));
   scene.details.replaceChildren(area, name, terms);
+  if (scene.propertySeat != null && !scene.plots.some(plot => plot.owner === scene.propertySeat))
+    scene.propertySeat = null;
   if (scene.propertySeat != null) {
     const seat = scene.propertySeat;
     const menu = element('nav', 'wb-property-menu');
@@ -276,14 +394,18 @@ function newScene(board, details, match, preview) {
   const toast = element('div', 'wb-toast');
   toast.hidden = true;
   toast.setAttribute('role', 'status');
+  const receipt = element('div', 'wb-cash-receipt');
+  receipt.hidden = true;
+  receipt.setAttribute('role','status');
+  receipt.setAttribute('aria-label','贝币收支');
   const dice = element('div', 'wb-dice-tray');
   dice.hidden = true;
   dice.setAttribute('aria-hidden', 'true');
   const scene = {
-    board, details, section, stage, port, zoom, follow, toast, dice, canvas, line, cameraRevision:0,
+    board, details, section, stage, port, zoom, follow, toast, receipt, dice, canvas, line, cameraRevision:0,
     matchId: match.id, match, preview, view: match.view,
     plots: match.view.board.slice(), point: null, propertySeat: null, generation: visibilityRevision,
-    buttons: [], tokens: [], positions: [], selected: null,
+    buttons: [], tokens: [], positions: [], balances:match.view.players.map(player => player.cash), selected: null,
     queue: [], playing: false, lastSeq: null, notified: false, epoch: 0,
   };
 
@@ -292,7 +414,7 @@ function newScene(board, details, match, preview) {
   const shortcuts = element('span', 'wb-key-cut', '支线');
   shortcuts.hidden = !match.view.routes?.length;
   legend.append(streets, shortcuts);
-  section.append(port, legend, controls, dice, toast);
+  section.append(port, legend, controls, dice, toast, receipt);
   board.replaceChildren(section);
   cameraMode(scene, preview || board.id !== 'game-board' && board.id !== 'board' ? 'overview' : 'follow');
 
@@ -307,23 +429,26 @@ function newScene(board, details, match, preview) {
       button.dataset.landmark = 'true';
     button.dataset.district = String(Math.floor(i / 6));
     const disc = element('span', 'wb-disc', String(i + 1).padStart(2, '0'));
+    if (tile.kind === 'shop') {
+      const front = element('canvas','wb-storefront');
+      front.width = 96;
+      front.height = 104;
+      front.setAttribute('aria-hidden','true');
+      button.append(front);
+    }
     const label = element('span', 'wb-site-label', tile.name);
     const owner = element('span', 'wb-owner');
     owner.hidden = true;
     const sign = element('span', 'wb-sign');
-    sign.append(label, owner);
+    const chain = element('span','wb-chain-rent');
+    chain.hidden = true;
+    sign.append(label, owner, chain);
     button.append(disc, sign);
     button.setAttribute('aria-pressed', 'false');
     stage.append(button);
     scene.buttons.push(button);
     button.addEventListener('click', () => inspectTile(scene, i));
   });
-  for (const route of match.view.routes || []) {
-    const label = element('span', 'wb-spur-label', route.name + ' · ' + (route.parity === 1 ? '奇数轮' : '偶数轮'));
-    label.dataset.route = route.id;
-    stage.append(label);
-  }
-
   zoom.addEventListener('click', () => {
     scene.propertySeat = null;
     cameraMode(scene, scene.camera === 'overview' ? preview ? 'browse' : 'follow' : 'overview');
@@ -399,8 +524,20 @@ function paintTile(scene, tile) {
   btn.classList.toggle('wb-owned', tile.owner != null);
   btn.classList.toggle('wb-mine', mine);
   sign.hidden = tile.owner == null;
+  if (tile.kind === 'shop') {
+    const color = tile.owner != null ? pawnForSeat(scene.match, tile.owner).color : null;
+    btn.dataset.level = tile.level || 0;
+    if (tile.owner == null) delete btn.dataset.ownerSeat;
+    else btn.dataset.ownerSeat = tile.owner;
+    paintStorefront(btn.querySelector('.wb-storefront'), tile, color, mine);
+    if (color) btn.style.setProperty('--owner-color',color);
+    else btn.style.removeProperty('--owner-color');
+    const chain = btn.querySelector('.wb-chain-rent');
+    // Print a single rent plate per connected street, even when it contains three stores.
+    chain.hidden = !(tile.chain?.length > 1 && tile.chain[0] === tile.id);
+    if (!chain.hidden) chain.textContent = tile.chain.length + '铺合租 ' + tile.chainRent;
+  }
   if (!sign.hidden) {
-    btn.style.setProperty('--owner-color', pawnForSeat(scene.match, tile.owner).color);
     sign.textContent = (mine ? '我的' : view.players[tile.owner]?.name || '店主') + ' · ' + tile.level + '级';
   }
   btn.classList.toggle('wb-junction', view.routeChoice?.routeId != null && view.routes?.some(r => r.id === view.routeChoice.routeId && r.from === tile.id));
@@ -409,12 +546,16 @@ function paintTile(scene, tile) {
 function syncPlots(scene) {
   scene.plots = scene.view.board.slice();
   for (const tile of scene.plots) paintTile(scene, tile);
+  drawRoutes(scene);
+  paintShopCounts(scene);
 }
 
 window.addEventListener('whale-bay:pawns-changed', () => {
   for (const map of document.querySelectorAll('.wb-map')) {
     const scene = scenes.get(map.parentElement);
-    if (scene) for (const tile of scene.plots) if (tile.owner != null) paintTile(scene, tile);
+    if (!scene) continue;
+    for (const tile of scene.plots) if (tile.owner != null) paintTile(scene, tile);
+    drawRoutes(scene);
   }
 });
 
@@ -434,9 +575,17 @@ function setupPieces(scene, match) {
     scene.stage.append(token);
     scene.tokens.push(token);
   }
-  const key = (view.routes || []).map(r => r.id + '/' + r.open).join() + ':' + (view.routeChoice?.routeId || '');
+  const routes = view.routes || [];
+  const key = JSON.stringify([routes, view.routeChoice?.routeId]);
   if (scene.routeKey !== key) {
-    drawRoutes(scene.canvas, view);
+    scene.section.querySelector('.wb-key-cut').hidden = !routes.length;
+    for (const label of scene.stage.querySelectorAll('.wb-spur-label')) label.remove();
+    for (const route of routes) {
+      const label = element('span', 'wb-spur-label', route.name + ' · ' + (route.parity === 1 ? '奇数轮' : '偶数轮'));
+      label.dataset.route = route.id;
+      scene.stage.append(label);
+    }
+    drawRoutes(scene);
     scene.routeKey = key;
   }
 }
@@ -478,9 +627,11 @@ function cancelMotion(scene) {
   scene.queue.length = 0;
   clearTrail(scene);
   scene.tokens.forEach(token => token.classList.remove('wb-moving'));
-  scene.dice.classList.remove('rolling');
+  showDice(scene, [], false);
   positionPawns(scene, scene.view.players.map(p => p.position));
   syncPlots(scene);
+  syncBalances(scene);
+  scene.receipt.hidden = true;
   scene.point = null;
   highlightActor(scene, scene.view.current);
   setMotion(scene, false);
@@ -518,6 +669,8 @@ function showDice(scene, values, rolling) {
     scene.dice.append(face);
   }
   scene.dice.hidden = !scene.dice.childElementCount;
+  if (values?.length)
+    scene.dice.append(element('strong','wb-dice-total', values.reduce((sum,n) => sum + n, 0) + ' 步'));
   scene.dice.classList.toggle('rolling', rolling);
 }
 
@@ -530,7 +683,8 @@ function showEvent(scene, entry) {
   scene.toast.replaceChildren(tag, title, body);
   scene.toast.dataset.kind = event.kind;
   scene.toast.hidden = false;
-  const sound = ['buy', 'upgrade', 'rent', 'market'].includes(event.kind) ? event.kind : 'event';
+  const sound = event.kind === 'buyout' || event.kind === 'supplies' ? 'buy'
+    : ['buy', 'upgrade', 'rent', 'market'].includes(event.kind) ? event.kind : 'event';
   cue(scene, sound);
   clearTimeout(scene.hideToast);
   scene.hideToast = setTimeout(() => { scene.toast.hidden = true; }, event.kind === 'choice' ? 5200 : 3400);
@@ -619,32 +773,84 @@ function walkBlock(scene, token, points, prefix, fast, current) {
 
 function revealPurchase(scene, entry) {
   const event = entry.event;
-  if (event?.kind !== 'buy' && event?.kind !== 'upgrade') return;
+  if (!entry.shop && event?.kind !== 'buy' && event?.kind !== 'upgrade' && event?.kind !== 'buyout') return;
   const index = entry.shop?.id ?? event.tile;
-  const previous = scene.plots[index];
-  const level = entry.shop?.level ?? (event.kind === 'buy' ? 1 : previous.level + 1);
-  const owner = entry.shop?.owner ?? entry.seat;
-  // Several purchases may arrive in a single poll. Raise each sign at its own
-  // moment; the final public board will refresh rents and corresponding details.
-  const final = scene.view.board[index];
-  const plot = final.owner === owner && final.level === level ? final : { ...previous, owner, level };
-  scene.plots[index] = plot;
-  paintTile(scene, plot);
+  if (entry.shopUpdates?.length) {
+    for (const patch of entry.shopUpdates) {
+      const plot = { ...scene.plots[patch.id], ...patch };
+      scene.plots[patch.id] = plot;
+      paintTile(scene, plot);
+    }
+  } else {
+    // Earlier snapshots only recorded the shop that changed hands.
+    const previous = scene.plots[index];
+    const level = entry.shop?.level ?? (event.kind === 'buy' ? 1 : previous.level + 1);
+    const owner = entry.shop?.owner ?? entry.seat;
+    const final = scene.view.board[index];
+    const plot = final.owner === owner && final.level === level ? final : { ...previous, owner, level };
+    scene.plots[index] = plot;
+    paintTile(scene, plot);
+  }
+  drawRoutes(scene);
+  paintShopCounts(scene);
   scene.buttons[index].classList.add('wb-new-shop');
-  if (scene.selected === index) selectStop(scene, index);
+  if (scene.selected != null) selectStop(scene, scene.selected);
+}
+
+function paintShopCounts(scene) {
+  if (!scene.live) return;
+  const counts = scene.view.players.map(() => 0);
+  for (const plot of scene.plots) if (plot.owner != null) counts[plot.owner]++;
+  for (const strip of scene.board.ownerDocument.querySelectorAll('.wb-seats')) {
+    if (strip.dataset.matchId !== scene.matchId) continue;
+    for (const slot of strip.querySelectorAll('[data-shop-seat]')) {
+      const seat = Number(slot.dataset.shopSeat);
+      setShopCount(slot, counts[seat], scene.view.players[seat].name, scene.matchId);
+    }
+  }
+}
+
+function paintBalances(scene) {
+  if (!scene.live) return;
+  for (const strip of scene.board.ownerDocument.querySelectorAll('.wb-seats')) {
+    if (strip.dataset.matchId !== scene.matchId) continue;
+    for (const value of strip.querySelectorAll('[data-cash-seat]')) {
+      const cash = scene.balances[Number(value.dataset.cashSeat)];
+      if (cash != null && value.textContent !== String(cash)) value.textContent = cash;
+    }
+  }
+}
+
+function syncBalances(scene) {
+  scene.balances = scene.view.players.map(player => player.cash);
+  paintBalances(scene);
 }
 
 function flashBalances(scene, changes) {
   if (!changes?.length) return;
+  const receipt = [];
   for (const {seat, delta} of changes) {
     const token = scene.tokens[seat];
     if (!token || !delta) continue;
+    scene.balances[seat] += delta;
+    const signed = (delta > 0 ? '＋' : '−') + Math.abs(delta);
+    const flow = delta > 0 ? 'in' : 'out';
     token.querySelector('.wb-float-cash')?.remove();
-    const chip = element('span', 'wb-float-cash', (delta > 0 ? '＋' : '−') + Math.abs(delta));
-    chip.dataset.flow = delta > 0 ? 'in' : 'out';
+    const chip = element('span', 'wb-float-cash', signed);
+    chip.dataset.flow = flow;
     token.append(chip);
     setTimeout(() => chip.remove(), 1600);
+    const amount = element('span', '', scene.view.players[seat].name + ' ' + signed);
+    amount.dataset.flow = flow;
+    amount.dataset.seat = seat;
+    receipt.push(amount);
   }
+  if (!receipt.length) return;
+  paintBalances(scene);
+  scene.receipt.replaceChildren(...receipt);
+  scene.receipt.hidden = false;
+  clearTimeout(scene.hideReceipt);
+  scene.hideReceipt = setTimeout(() => { scene.receipt.hidden = true; }, 2400);
 }
 
 async function travel(scene, entry, epoch) {
@@ -653,6 +859,18 @@ async function travel(scene, entry, epoch) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fast = scene.queue.length > 3;
   const total = move?.path?.length ?? 0;
+  const cashLeft = new Map((entry.cashChanges || []).map(({seat,delta}) => [seat,delta]));
+  function payAtStep(step) {
+    const changes = (entry.cashSteps || []).filter(change => change.step === step);
+    for (const {seat,delta} of changes) cashLeft.set(seat,(cashLeft.get(seat) || 0) - delta);
+    flashBalances(scene, changes);
+    return changes.map(({delta}) => ' · ' + (delta > 0 ? '收入 ' : '支付 ') + Math.abs(delta) + ' 贝币').join('');
+  }
+  function settleCash() {
+    const changes = Array.from(cashLeft, ([seat,delta]) => ({seat,delta})).filter(change => change.delta);
+    flashBalances(scene, changes);
+    cashLeft.clear();
+  }
   const player = scene.view.players[seat].name;
   let tile = move?.from ?? scene.positions[seat];
   const nameAt = index => scene.plots[index]?.name || '';
@@ -666,19 +884,21 @@ async function travel(scene, entry, epoch) {
   if (move) {
     scene.toast.hidden = true;
     const token = scene.tokens[seat];
+    const departureCash = payAtStep(0);
     if (move.roll) {
       const values = move.dice || scene.view.dice;
-      reportStep(scene, entry, 'roll', tile, 0, total, player + '掷出 ' + values.join(' + ') + '，从' + nameAt(tile) + '出发。');
+      const how = values.length === 1 ? '用定步骰选了 ' : values.length === 3 ? '用顺风骰掷出 ' : '掷出 ';
       showDice(scene, values, !reduced);
+      reportStep(scene, entry, 'roll', tile, 0, total, player + how + values.join(' + ') + '，从' + nameAt(tile) + '出发' + departureCash + '。');
       cue(scene, 'roll');
     } else {
       const way = move.kind === 'ferry' ? '搭船横渡' : move.kind === 'bridge' ? '穿过栈桥' : '沿街步行';
-      reportStep(scene, entry, 'roll', tile, 0, total, player + '从' + nameAt(tile) + way + '。');
+      reportStep(scene, entry, 'roll', tile, 0, total, player + '从' + nameAt(tile) + way + departureCash + '。');
       if (move.kind === 'ferry' || move.kind === 'bridge') cue(scene, move.kind);
     }
-    await sleep(fast ? 330 : 530);
+    await sleep(move.roll ? (fast ? 530 : 820) : (fast ? 330 : 530));
     if (!current()) return;
-    scene.dice.classList.remove('rolling');
+    showDice(scene, [], false);
     token?.classList.add('wb-moving');
     scene.buttons[tile]?.classList.add('wb-visited');
     const trace = [tracePoint(stops[tile])];
@@ -712,7 +932,8 @@ async function travel(scene, entry, epoch) {
       positionPawns(scene, scene.positions);
       scene.point = stops[to];
       tile = to;
-      reportStep(scene, entry, 'step', tile, i + 1, total, player + '走到' + nameAt(tile) + ' · ' + (i + 1) + '/' + total + ' 步');
+      const stepCash = payAtStep(i + 1);
+      reportStep(scene, entry, 'step', tile, i + 1, total, player + '走到' + nameAt(tile) + ' · ' + (i + 1) + '/' + total + ' 步' + stepCash);
       if (!reduced && i + 1 < total) await sleep(fast ? 80 : 150);
     }
     token?.classList.remove('wb-moving');
@@ -721,19 +942,19 @@ async function travel(scene, entry, epoch) {
       label.textContent = player + ' · 抵达';
       cue(scene, 'land');
       if (scene.camera !== 'browse') selectStop(scene, tile);
+      settleCash();
       reportStep(scene, entry, 'land', tile, total, total, player + '停在' + nameAt(tile) + '。');
       await sleep(fast ? 255 : 460);
     }
   }
   if (!current()) return;
   revealPurchase(scene, entry);
-  flashBalances(scene, entry.cashChanges);
+  settleCash();
   if (entry.event) {
     showEvent(scene, entry);
-    const result = (entry.cashChanges || []).map(({seat:who,delta}) =>
-      scene.view.players[who].name + (delta > 0 ? ' ＋' : ' −') + Math.abs(delta) + ' 贝币').join('　');
-    if (result) scene.toast.append(element('span', 'wb-ticket-amounts', result));
-    reportStep(scene, entry, 'event', entry.event.tile, total, total, result || entry.event.body);
+    // This receipt belongs to the event. The frame's net cash also includes
+    // earlier boarding fares, purchases and pier income from the same action.
+    reportStep(scene, entry, 'event', entry.event.tile, total, total, entry.event.body);
   }
   if (scene.queue.length) await sleep(entry.event ? fast ? 340 : 620 : 160);
 }
@@ -741,6 +962,7 @@ async function travel(scene, entry, epoch) {
 function syncScene(scene, selectCurrent = false) {
   const {view} = scene;
   syncPlots(scene);
+  syncBalances(scene);
   highlightActor(scene, view.current);
   positionPawns(scene, view.players.map(p => p.position));
   for (const token of scene.tokens) token.querySelector('.wb-piece-name').textContent = token.title;
@@ -782,11 +1004,13 @@ export function renderBoard({ match, board, details, preview = false, live = boa
       if (scene.playing) cancelMotion(scene);
       scene.resize.disconnect();
       clearTimeout(scene.hideToast);
+      clearTimeout(scene.hideReceipt);
     }
     scene = newScene(board, details, match, preview);
   }
   scene.match = match;
   scene.view = view;
+  scene.live = live;
   setupPieces(scene, match);
   const seq = view.seq ?? 0;
   const changes = (view.trail ?? []).filter(item => item.seq > (scene.lastSeq ?? seq));
@@ -807,8 +1031,9 @@ export function renderBoard({ match, board, details, preview = false, live = boa
     if (scene.playing) cancelMotion(scene);
     clearTrail(scene);
     syncScene(scene, true);
-    showDice(scene, view.dice, false);
+    showDice(scene, [], false);
     scene.toast.hidden = true;
+    scene.receipt.hidden = true;
     scene.notified = view.finished;
   } else if (changes.length) {
     scene.queue.push(...changes);

@@ -5,10 +5,70 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
+
+test('结算后在原桌发言，由安装的父插件登记、回复并在刷新后回读', {timeout:120000}, () =>
+  withIsolatedHost(async ({ app, origin, json, request }) => {
+    const answer = '面包房和船票小亭都值得回去看看。';
+    app.llm.chat = async req => {
+      const last = req.messages.at(-1);
+      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[{id:randomUUID(), name:'games_table_now', arguments:'{}'}]};
+      const { result } = JSON.parse(last.content);
+      const reply = result.mode === 'turn' ? {action:result.view.actions[0].id} : {say:answer};
+      return {text:JSON.stringify(reply), usage:{}, toolCalls:[]};
+    };
+    async function idle() {
+      for (let attempt=0; attempt<250; attempt++) {
+        const state = await json(api);
+        if (!state.busy) { assert.ok(!state.error, state.error); return state.active; }
+        await delay(35);
+      }
+      assert.fail('隔离游戏平台未回到空闲状态');
+    }
+    await json(api, {op:'start', gameId, contextMode:'off', seating:{inviteWhale:true,botCount:0}});
+    let match = await idle();
+    for (let i=0; !match.finished; i++) {
+      assert.ok(i<80);
+      const action = match.view.actions[0].id;
+      await json(api, {op:'action',id:match.id,version:match.version,action});
+      match = await idle();
+    }
+    const text = '打烊了，你最想再去哪一家店？';
+    if (match.chat?.canSendAfterFinish !== true) {
+      assert.notEqual(process.env.WHALELIFE_EXPECT_POSTGAME,'1','本轮联调要求父插件实际开放原桌续聊');
+      const rejected = await request(api, {op:'chat',id:match.id,text,requestId:randomUUID()});
+      assert.equal(rejected.status,400);
+      assert.equal((await idle()).events.length,match.events.length);
+      return;
+    }
+    const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext();
+      assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
+      const page = await context.newPage();
+      await page.goto(origin + table);
+      await page.getByRole('textbox',{name:'本桌公开消息'}).fill(text);
+      await page.getByRole('button',{name:'发送',exact:true}).click();
+      const notes = page.locator('#notes');
+      await notes.getByText(answer,{exact:true}).waitFor();
+      const after = await idle();
+      assert.equal(after.id,match.id);
+      assert.deepEqual(after.view,match.view);
+      const outgoing = after.events.find(event => event.text === text);
+      assert.ok(outgoing?.requestId);
+      assert.equal(outgoing.phase,'postgame');
+      assert.equal(after.events.find(event => event.text === answer)?.phase,'postgame');
+      await json(api, {op:'chat',id:match.id,text,requestId:outgoing.requestId});
+      await page.reload();
+      await notes.getByText(text,{exact:true}).waitFor();
+      await notes.getByText(answer,{exact:true}).waitFor();
+      assert.equal((await idle()).events.length,after.events.length);
+    } finally { await browser.close(); }
+  }));
 
 test('综合按时间呈现全部消息，结算后按原桌的公开能力发言', {timeout:90000}, () =>
   withIsolatedHost(async ({ origin, json }) => {

@@ -79,6 +79,13 @@
 .wb-tile[data-kind="event"] .wb-disc { border-radius: 28% 28% 28% 4%; background: #375962 }
 .wb-tile[data-kind="market"] .wb-disc { border-radius: 35% 35% 21% 21%; background: #83472f }
 .wb-tile[data-kind="pier"] .wb-disc { background: #173c46; border-radius: 26% }
+.wb-storefront {
+  width:clamp(23px,3.8cqw,45px); height:auto; position:absolute; left:61%; bottom:48%;
+  transform:translateX(-29%); pointer-events:none; filter:drop-shadow(0 1px 1px #48372295);
+}
+.wb-owned .wb-storefront { width:clamp(28px,4.7cqw,54px) }
+.wb-zoomed .wb-storefront { width:clamp(37px,5.6cqw,62px) }
+.wb-tile[data-kind="shop"] .wb-disc { z-index:1 }
 .wb-sign {
   position: absolute; left: 50%; top: 80%; transform: translateX(-50%);
   display: grid; justify-items: stretch; text-align: center; white-space: nowrap;
@@ -110,12 +117,12 @@
   color: #fffdf0; font: 700 clamp(9px,1cqw,12px)/1.1 "Microsoft YaHei",sans-serif;
   border-radius: 0 0 2px 2px;
 }
-.wb-owned .wb-disc::before {
-  content: ""; position:absolute; top: -4px; left: -4px; width: 12px; height: 10px;
-  background: var(--owner-color); border:1px solid #ffe7ac; clip-path:polygon(0 45%,48% 0,100% 45%,89% 46%,89% 100%,13% 100%,13% 46%);
-}
-.wb-mine .wb-disc { outline: 2px solid #ffe3a6; box-shadow: 0 0 0 4px #813b26 }
-.wb-mine .wb-sign { border: 2px solid #904127; box-shadow: 0 0 0 1px #ffeaa8,0 2px 4px #2919069c }
+.wb-owned .wb-disc { background:var(--owner-color); border:2px solid #fff3c9 }
+.wb-mine .wb-disc { outline:2px solid #ffe3a6; box-shadow:0 0 0 4px var(--owner-color) }
+.wb-mine .wb-sign { border:2px solid var(--owner-color); box-shadow:0 0 0 1px #ffeaa8,0 2px 4px #2919069c }
+.wb-chain-rent { font-size:clamp(9px,1.1cqw,12px); color:#47361c; background:#ffe6a1; padding:2px 4px }
+.wb-tile:has(.wb-chain-rent:not([hidden])) .wb-sign { opacity:1; background:#fff4d6; border:1px solid var(--owner-color) }
+.wb-map:not(.wb-zoomed) .wb-tile:has(.wb-chain-rent:not([hidden])):not(.wb-mine):not([aria-pressed=true]):not(:hover):not(:focus-visible) .wb-site-label { display:none }
 .wb-new-shop .wb-sign { animation: wb-put-up .65s ease-out }
 @keyframes wb-put-up { 0% {transform:translate(-50%,-8px) scale(.8);opacity:.4} 60% {transform:translate(-50%,1px) scale(1.08)} }
 .wb-visited .wb-disc { box-shadow: 0 0 0 2px #fff5b4,0 0 0 4px #bd7929 }
@@ -183,13 +190,28 @@
   padding:4px 10px; border:1px solid #f0dca3; border-radius:5px; background:#173f42ed; color:#fff4d6; cursor:pointer;
 }
 .wb-camera-tools button:hover { background:#0f3331 }
+.wb-cash-receipt {
+  position:absolute; top:2%; right:1.6%; z-index:43; pointer-events:none;
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:3px 8px; max-width:74%;
+  padding:4px 8px; border-radius:5px; border:1px solid #b5a071; background:#fff6ddf5;
+  font:700 clamp(11px,1.4cqw,15px)/1.35 "Microsoft YaHei",sans-serif; color:#4a4735;
+  box-shadow:0 2px 6px #392a2380; font-variant-numeric:tabular-nums;
+}
+.wb-cash-receipt span { white-space:nowrap }
+.wb-cash-receipt [data-flow="in"] { color:#176043 }
+.wb-cash-receipt [data-flow="out"] { color:#973b29 }
 .wb-zoom::before { content:"⌖"; margin-right:3px; font-size:1.1em }
 .wb-follow::before { content:"◎"; margin-right:3px }
-.wb-dice-tray { position:absolute; top:2%; left:1.4%; display:flex; gap:4px; z-index:16; pointer-events:none }
+.wb-dice-tray {
+  position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); z-index:44;
+  display:flex; align-items:center; gap:6px; padding:8px 11px; border:1px solid #dbc388; border-radius:9px;
+  background:#173f3cf2; box-shadow:0 3px 12px #172d2780; pointer-events:none;
+}
+.wb-dice-total { margin-left:4px; color:#fff1cb; font-size:clamp(15px,2.2cqw,24px); white-space:nowrap }
 .wb-die {
   display:grid; grid-template:repeat(3,1fr)/repeat(3,1fr);
   gap:2px; padding:clamp(4px,.8cqw,8px);
-  width:clamp(25px,4.9cqw,51px); height:clamp(25px,4.9cqw,51px);
+  width:clamp(31px,5.2cqw,55px); height:clamp(31px,5.2cqw,55px);
   border:1.5px solid #674826;border-radius:23%; background:#fff0d0;
   box-shadow:inset -2px -3px 0 #dfbf84,0 2px 3px #271e246a;
 }
@@ -228,7 +250,6 @@
 .wb-property-menu { display:flex; flex-wrap:wrap; gap:4px 8px; margin:4px 0 0 }
 .wb-property-menu button { background:#fff7dc; padding:2px 6px; border-radius:3px; border:1px solid #a59a76; text-decoration:none }
 .wb-property-menu button[aria-pressed=true] { background:#2e5545; border-color:#2e5545; color:#fff5da }
-.wb-ticket-amounts { grid-column:1/-1; color:#234a34; font:700 clamp(11px,1.3cqw,14px)/1.4 "Microsoft YaHei",sans-serif }
 .wb-seat-name,.wb-ledger-name { font-size:.83rem }
 .wb-seat-balance { margin:0; font-size:.75rem; white-space:nowrap }
 .wb-seat-balance b { font-weight:800 }

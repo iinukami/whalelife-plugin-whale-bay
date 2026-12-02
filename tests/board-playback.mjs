@@ -69,7 +69,7 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       await page.route(origin + api, route => hold && route.request().method() === 'GET'
         ? route.fulfill({json:initial}) : route.continue());
       await page.goto(origin + table);
-      await page.locator('#actions [data-action=roll]').waitFor();
+      await page.getByRole('button', {name:'掷骰子', exact:true}).waitFor();
       const map = page.locator('#game-board .wb-map');
       assert.equal(await map.getAttribute('data-camera'), 'follow');
 

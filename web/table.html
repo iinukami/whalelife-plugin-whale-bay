@@ -34,8 +34,14 @@
     <div id="detached-note" class="notice" hidden>对局已在独立窗口中打开。<button type="button" id="resume-here">回到这里</button></div>
     <a class="frame-link" id="frame-link" href="./table" target="_top" hidden>在完整窗口中打开游戏</a>
     <div class="workspace">
+      <div id="roll-prompt" hidden>
+        <button type="button" id="roll-dice" data-action="roll" aria-label="掷骰子">
+          <span class="roll-die" aria-hidden="true"></span>
+          <span><small>你的回合</small><strong>掷骰子</strong></span>
+        </button>
+      </div>
       <section class="map-section" aria-label="港湾地图">
-        <div class="map-toolbar"><h2><span class="compass" aria-hidden="true">✥</span>港湾地图</h2><span id="map-mode">开局预览</span></div>
+        <div class="map-toolbar"><h2><span class="compass" aria-hidden="true">✥</span>港湾地图</h2><span id="map-mode">开局预览</span><button type="button" id="bag-open" hidden>背包</button></div>
         <div class="map-surface">
           <div id="game-board" aria-label="游戏棋盘"><div class="loading-map">正在展开地图…</div></div>
         </div>
@@ -49,7 +55,8 @@
           <form id="start-form">
             <div id="pawn-setup"><div id="pawn-picker"></div></div>
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
-            <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
+            <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale" aria-describedby="invite-cost"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
+            <p id="invite-cost">鲸鲸做选择和聊天会使用当前会话的模型。机器人店主在本机走棋。</p>
             <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
           </form>
           <p id="occupied" class="message" hidden></p>

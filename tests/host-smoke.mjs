@@ -35,8 +35,16 @@ test('independent package loads, plays, survives reload, and releases its regist
         {id:'table-read-' + ++modelCalls, name:'games_table_now', arguments:'{}'},
       ]};
       const {result} = JSON.parse(last.content);
-      assert.equal(result.view.players[result.view.current].role, 'whale');
-      assert.equal(result.view.board.length, 24);
+      if (result.viewIsSummary) {
+        assert.equal(result.seats[result.seat].role, 'whale');
+        assert.equal(result.view.current, result.seat);
+        assert.equal(result.view.地图.length, 24);
+        assert.ok(!Object.hasOwn(result.view, 'trail'));
+      } else {
+        assert.equal(result.view.players[result.view.current].role, 'whale');
+        assert.equal(result.view.board.length, 24);
+      }
+      assert.ok(result.view.actions.some(action => typeof action.id === 'string'));
       assert.equal(result.view.seed, undefined);
       return {text:JSON.stringify({action:result.view.actions[0].id}), toolCalls:[], usage:{}};
     };

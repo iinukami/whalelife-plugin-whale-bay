@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { readFile } from 'node:fs/promises';
-import { newGame, view, act, bot } from './src/engine.mjs';
+import { newGame, view, modelView, act, bot } from './src/engine.mjs';
 import { board, rounds, maxBots } from './src/board.mjs';
 
 const id = 'whale-bay-shops';
@@ -31,7 +31,7 @@ export async function apply(ctx: any) {
     tags: [board.length + ' 格港湾', rounds + ' 轮', '可单人游玩'],
     seating: { inviteWhale: { default: false },
       botCount: { min: 0, max: maxBots, defaultWithWhale: 0, defaultWithoutWhale: 1 } },
-  }, { newGame, view, act, bot }, ctx.signal);
+  }, { newGame, view, modelView, act, bot }, ctx.signal);
   const page = await readFile(new URL('./web/table.html', import.meta.url));
   const sharedTable = await games.getTablePage(id);
   const preview = view(newGame({ inviteWhale: false, botCount: 0 }, 1));
