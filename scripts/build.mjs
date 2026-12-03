@@ -14,7 +14,7 @@ const paths = [
   'index.ts', 'plugin.yaml', 'README.md', 'LICENSE', 'LICENSE-ADDITIONAL', 'NOTICE.md',
   'THIRD_PARTY_NOTICES.md', 'vendor/monopoly-forge/LICENSE', 'vendor/monopoly-forge/core.mjs',
   'src/forge/rules.mjs', 'src/engine.mjs', 'src/board.mjs',
-  'web/table.html', 'web/table.js', 'web/table.css', 'web/board.js', 'web/board.css',
+  'web/table.html', 'web/table.js', 'web/table.css', 'web/voice.js', 'web/board.js', 'web/board.css',
   'web/sound.js', 'web/pawns.js', 'web/pawns.css', 'web/harbour-atlas.webp',
 ];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');

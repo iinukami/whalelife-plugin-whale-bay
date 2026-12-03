@@ -15,7 +15,7 @@ import { readModelTable, requestModelTable } from './model-table.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
-test('顺风骰在揭晓时显示三颗，棋子起步后收起', {timeout:45000}, () =>
+test('从背包指定六步到集市，在落地之后买一枚遥控骰', {timeout:45000}, () =>
   withIsolatedHost(async ({json, origin}) => {
     await json(api,{op:'start',gameId,seating:{inviteWhale:false,botCount:0}});
     const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
@@ -25,16 +25,29 @@ test('顺风骰在揭晓时显示三颗，棋子起步后收起', {timeout:45000
       const page = await context.newPage();
       await page.goto(origin + table);
       await page.locator('#bag-open').click();
-      await page.locator('.bag-item[data-item="wind"]').getByRole('button',{name:'使用并走棋'}).click();
+      const compass = page.locator('.bag-item[data-item="compass"]');
+      assert.equal(await page.locator('.bag-item[data-item="wind"], [data-action="stock-compass"]').count(),0);
+      await compass.locator('select').selectOption('use-compass-6');
+      await compass.getByRole('button',{name:'使用并走棋'}).click();
       const tray = page.locator('#game-board .wb-dice-tray');
-      await tray.locator('.wb-die').nth(2).waitFor();
+      await tray.locator('.wb-die').first().waitFor();
       const faces = await tray.locator('.wb-die').evaluateAll(nodes => nodes.map(node => Number(node.dataset.value)));
-      assert.equal(faces.length,3);
+      assert.deepEqual(faces,[6]);
       const actual = (await json(api)).active.view;
       assert.deepEqual(faces,actual.dice);
-      assert.equal(actual.players[0].inventory.wind,0);
+      assert.equal(actual.players[0].inventory.compass,0);
       await page.locator('#game-board .wb-moving .wb-piece-body').waitFor();
       assert.equal(await tray.isVisible(),false);
+      const stock = page.locator('#actions [data-action="stock-compass"]');
+      await stock.waitFor();
+      assert.match(await stock.innerText(), /24/);
+      assert.ok(await page.locator('#actions [data-action="pass"]').isVisible());
+      await stock.click();
+      await page.locator('#roll-dice').waitFor();
+      const next = (await json(api)).active.view;
+      assert.equal(next.players[0].inventory.compass,1);
+      assert.equal(next.players[0].cash,314);
+      assert.equal(await stock.count(),0);
     } finally { await browser.close(); }
   }));
 
@@ -88,7 +101,7 @@ async function assertCentralRoll(page) {
   return roll;
 }
 
-test('中央掷骰、定步道具、连铺收租和收购即时展示', {timeout:80000}, () =>
+test('中央掷骰、遥控骰、连铺收租和收购即时展示', {timeout:80000}, () =>
   withIsolatedHost(async host => {
     const {app, json, origin} = host;
     await seatAtFrontage(host);
@@ -98,8 +111,9 @@ test('中央掷骰、定步道具、连铺收租和收购即时展示', {timeout
       await opponent.promise;
       const result = readModelTable(request.messages);
       if (!result) return requestModelTable();
-      assert.ok(result.view.actions.some(choice => choice.id === 'use-compass-1'));
-      return {text:JSON.stringify({action:'use-compass-1'}), usage:{}, toolCalls:[]};
+      const action = result.view.phase === 'market' ? 'pass' : 'use-compass-1';
+      assert.ok(result.view.actions.some(choice => choice.id === action));
+      return {text:JSON.stringify({action}), usage:{}, toolCalls:[]};
     };
     const browser = await chromium.launch({headless:true, executablePath:process.env.WHALELIFE_CHROMIUM});
     try {
@@ -125,37 +139,30 @@ test('中央掷骰、定步道具、连铺收租和收购即时展示', {timeout
       await page.locator('#bag-open').click();
       const bag = page.getByRole('dialog', {name:'我的背包'});
       const compass = bag.locator('.bag-item[data-item="compass"]');
-      const wind = bag.locator('.bag-item[data-item="wind"]');
       assert.match(await compass.innerText(), /持有 1/);
-      assert.match(await wind.innerText(), /持有 1/);
-      const stock = compass.locator('[data-action="stock-compass"]');
-      assert.match(await stock.innerText(), /24 贝币/);
-      assert.match(await wind.locator('[data-action="stock-wind"]').innerText(), /16 贝币/);
-      await stock.click();
-      await compass.getByText('持有 2', {exact:true}).waitFor();
-      assert.equal(await stock.isEnabled(), false, '同轮只可购买一件道具');
-      assert.match(await bag.locator('.bag-balance').innerText(), /296 贝币/);
+      assert.equal(await bag.locator('[data-item="wind"], [data-action^="stock-"]').count(),0);
+      assert.match(await bag.locator('.bag-balance').innerText(), /320 贝币.*集市.*24/);
       await compass.locator('select[aria-label$="步数"]').selectOption('use-compass-3');
       await compass.getByRole('button', {name:'使用并走棋'}).click();
       await bag.waitFor({state:'hidden'});
       const buyout = page.locator('#actions [data-action="buyout"]');
       await buyout.waitFor();
-      assert.match(await buyout.innerText(), /鱼丸摊.*152 贝币/);
+      assert.match(await buyout.innerText(), /鱼丸摊.*202 贝币/);
       const rented = (await json(api)).active.view;
       assert.deepEqual(rented.dice, [3]);
-      assert.equal(rented.players[0].inventory.compass, 1);
+      assert.equal(rented.players[0].inventory.compass, 0);
       assert.equal(rented.players[0].position, 2);
-      assert.deepEqual(rented.players.map(p => p.cash), [337,354]);
-      const journey = await page.evaluate(() => window.tradeFrames.filter(f => f.seq === 2));
+      assert.deepEqual(rented.players.map(p => p.cash), [361,354]);
+      const journey = await page.evaluate(() => window.tradeFrames.filter(f => f.seq === 1));
       assert.deepEqual(journey.filter(f => f.phase === 'step').map(f => f.tile), [0,1,2]);
       assert.ok(journey.every(f => !f.rollVisible), '移动或选购地产时，中央掷骰不应出现');
       const pier = journey.find(f => f.phase === 'step' && f.tile === 0);
-      assert.deepEqual(pier.cash, [371,320], '经过码头时立即收到营业款');
+      assert.deepEqual(pier.cash, [395,320], '经过码头时立即收到营业款');
       assert.deepEqual(pier.receipts, [['0','in','你 ＋75']]);
-      assert.deepEqual(journey.find(f => f.phase === 'step' && f.tile === 1).cash, [371,320],
+      assert.deepEqual(journey.find(f => f.phase === 'step' && f.tile === 1).cash, [395,320],
         '经过第一家店时，名册不能提前显示终点租金');
       const arrival = journey.find(f => f.phase === 'land' && f.tile === 2);
-      assert.deepEqual(arrival.cash, [337,354], '抵达时应同时向双方记入整段租金');
+      assert.deepEqual(arrival.cash, [361,354], '抵达时应同时向双方记入整段租金');
       assert.deepEqual(arrival.receipts, [['0','out','你 −34'],['1','in','鲸鲸 ＋34']]);
       assert.equal(arrival.mine, false);
       const rentText = journey.find(f => f.phase === 'event').text;
@@ -168,11 +175,11 @@ test('中央掷骰、定步道具、连铺收租和收购即时展示', {timeout
       }
 
       await buyout.click();
-      await page.waitForFunction(() => window.tradeFrames.some(f => f.seq === 3 && f.phase === 'event'));
-      const sale = await page.evaluate(() => window.tradeFrames.find(f => f.seq === 3 && f.phase === 'event'));
-      assert.deepEqual(sale.cash, [185,506]);
+      await page.waitForFunction(() => window.tradeFrames.some(f => f.seq === 2 && f.phase === 'event'));
+      const sale = await page.evaluate(() => window.tradeFrames.find(f => f.seq === 2 && f.phase === 'event'));
+      assert.deepEqual(sale.cash, [159,556]);
       assert.deepEqual(sale.properties, ['1 铺','1 铺'], '交割时双方名下的铺数随地图一起更新');
-      assert.deepEqual(sale.receipts, [['0','out','你 −152'],['1','in','鲸鲸 ＋152']]);
+      assert.deepEqual(sale.receipts, [['0','out','你 −202'],['1','in','鲸鲸 ＋202']]);
       assert.equal(sale.mine, true, '地块应在收购款交割时就换上我的店招');
       assert.equal(await secondShop.getAttribute('data-owner-seat'), '0');
       assert.equal(await secondShop.getAttribute('data-level'), '2');

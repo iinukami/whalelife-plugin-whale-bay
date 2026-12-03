@@ -18,12 +18,17 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 function observeBoard() {
   window.walk = [];
   window.motion = [];
+  window.cries = [];
+  document.addEventListener('whale-bay:sound', ({ detail }) => {
+    if (detail.cue === 'creature') window.cries.push(detail);
+  });
   document.addEventListener('whale-bay:motion', ({ detail }) => window.motion.push(detail.active));
   document.addEventListener('whale-bay:step', ({ detail }) => {
     const map = document.querySelector('#game-board .wb-map');
     const port = map.querySelector('.wb-viewport');
     const actor = map.querySelector('.wb-piece.wb-current');
     const pawn = actor.getBoundingClientRect(), camera = port.getBoundingClientRect();
+    const info = document.querySelector('#desk-dialog #info-roster li');
     window.walk.push({
       ...detail, actor:Number(actor.dataset.seat), camera:map.dataset.camera,
       scroll:[port.scrollLeft, port.scrollTop],
@@ -31,6 +36,15 @@ function observeBoard() {
       footfall:map.querySelector('.wb-footfall')?.dataset.tile,
       owned:[...map.querySelectorAll('.wb-owned')].map(el => Number(el.dataset.tile)),
       cash:[...map.querySelectorAll('.wb-float-cash')].map(el => [Number(el.parentElement.dataset.seat), el.textContent]),
+      visibleSeats:[...map.querySelectorAll('.wb-piece:not([hidden])')].map(el => Number(el.dataset.seat)),
+      ...(info && {info:{
+        turn:document.querySelector('#info-turn').textContent,
+        funds:info.querySelector('span').textContent,
+        location:info.querySelector('small').textContent,
+        rosterCash:document.querySelector('#players [data-cash-seat="0"]').textContent,
+        bagHidden:document.querySelector('#bag-open').hidden,
+      }}),
+      calls:[...map.querySelectorAll('.wb-cash-receipt .wb-creature-call')].map(el => [Number(el.parentElement.dataset.seat), el.dataset.mood]),
       shownActions:[...document.querySelectorAll('#notes [data-kind=action]:not([hidden]) .note-text')].map(el => el.textContent),
     });
   });
@@ -117,10 +131,10 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
 
       const purchased = [];
       for (const frame of frames.filter(f => f.event)) {
-        const receipt = walk.find(e => e.phase === 'event' && e.seat === frame.seat && e.tile === frame.event.tile);
+        const receipt = walk.find(e => e.phase === 'event' && e.seq === frame.seq);
         assert.ok(receipt, frame.event.title);
         if (frame.shop) {
-          const landing = walk.find(e => e.phase === 'land' && e.seat === frame.seat && e.tile === frame.shop.id);
+          const landing = walk.findLast(e => e.phase === 'land' && e.seq <= frame.seq && e.seat === frame.seat && e.tile === frame.shop.id);
           assert.ok(landing && !landing.owned.includes(frame.shop.id), '抵达空铺时还未挂牌');
           purchased.push(frame.shop.id);
         }
@@ -139,8 +153,78 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       assert.equal(await map.getAttribute('data-camera'), 'browse');
       assert.equal(await sign.getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.wb-detail-title').textContent(), ownShop.name);
+      const stories = new Set();
+      for (const tile of final.view.board.filter(tile => tile.kind === 'shop')) {
+        await map.locator('[data-tile="' + tile.id + '"]').press('Enter');
+        stories.add(await page.locator('#tile-details .wb-detail-story').innerText());
+        const terms = await page.locator('#tile-details .wb-detail-terms').innerText();
+        assert.match(terms, /单铺租金/);
+        assert.match(terms, tile.owner == null ? /空铺.*售价/ : /的店.*级/);
+      }
+      assert.equal(stories.size, 16, '每家店有自己的介绍');
+      assert.ok(walk.some(frame => frame.calls.some(([seat,mood]) => final.view.players[seat].role === 'bot' && mood === 'loss')));
+      assert.ok(walk.every(frame => frame.calls.every(([seat]) => final.view.players[seat].role === 'bot')));
+      assert.ok((await page.evaluate(() => window.cries)).some(cry => cry.species === 'gull' && cry.mood === 'loss'));
       assert.equal((await json(api)).active.version, final.version);
+      await page.reload();
+      await page.locator('#game-board .wb-piece').first().waitFor({state:'attached'});
+      assert.deepEqual(await page.evaluate(() => window.cries), [], '刷新后静默载入盘面');
     } finally {
       await browser.close();
     }
+  }));
+
+test('现金耗尽后，实际走完最后一步再退场、归还店铺并保留原席位结算', {timeout:45000}, () =>
+  withIsolatedHost(async ({app, origin, root, json}) => {
+    const state = newGame({inviteWhale:false, botCount:1}, 6);
+    state.players[0].cash = 2;
+    state.shops[1] = {owner:1, level:1};
+    state.shops[9] = {owner:0, level:3};
+    state.shops[10] = {owner:0, level:1};
+    const session = await json('/api/session/current');
+    const id = randomUUID();
+    await writeFile(join(root, 'plugins/games/data/matches', id + '.json'), JSON.stringify({
+      id, gameId, sessionId:session.id, title:'鲸湾商街', startedAt:new Date().toISOString(),
+      state, view:view(state), roles:state.players.map(p => p.role), version:1, events:[], moves:[],
+      finished:false, contextMode:'off', reflectionStatus:'off', keepReflection:false, seenChat:0,
+    }), {flag:'wx'});
+    await app.runtime.action('games', 'reload');
+    const browser = await chromium.launch({headless:true, executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext({viewport:{width:1280,height:760}, reducedMotion:'reduce'});
+      assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
+      const page = await context.newPage();
+      await page.addInitScript(observeBoard);
+      await page.goto(origin + table);
+      const map = page.locator('#game-board .wb-map');
+      await map.locator('[data-tile="9"][data-owner-seat="0"]').waitFor({state:'attached'});
+      await page.locator('#chat-tools').click();
+      await page.locator('#info-seats-label').click();
+      await json(api, {op:'action', id, version:1, action:'use-compass-1'});
+      await page.waitForFunction(() => window.motion.includes(false));
+      const walk = await page.evaluate(() => window.walk);
+      const departure = walk.find(frame => frame.phase === 'roll');
+      const payment = walk.find(frame => frame.phase === 'event');
+      assert.deepEqual(departure.visibleSeats, [0,1]);
+      assert.deepEqual(departure.owned, [1,9,10]);
+      assert.deepEqual(departure.info, {turn:'你的回合',funds:'2 贝币 · 2 铺',location:view(state).board[0].name,
+        rosterCash:'2',bagHidden:false});
+      const landed = walk.find(frame => frame.phase === 'land');
+      assert.deepEqual(landed.visibleSeats, [1]);
+      assert.deepEqual(landed.owned, [1]);
+      assert.deepEqual(landed.info, {turn:'你的回合',funds:'0 贝币 · 0 铺',location:'已出局',
+        rosterCash:'0',bagHidden:false});
+      assert.deepEqual(payment.visibleSeats, [1]);
+      assert.deepEqual(payment.owned, [1]);
+      assert.ok(payment.calls.some(([seat,mood]) => seat === 1 && mood === 'gain'));
+      assert.equal(await page.locator('#info-turn').textContent(), '已结算');
+      assert.ok(await page.locator('#chat-input').isEnabled());
+      assert.ok(await page.locator('#bag-open').isHidden());
+      await page.locator('#close-dialog').click();
+      assert.ok(await page.locator('#players [data-seat-card="0"] .wb-out').isVisible());
+      assert.equal(await map.locator('[data-tile="9"]').getAttribute('data-owner-seat'), null);
+      assert.equal(await map.locator('[data-tile="9"]').getAttribute('data-level'), '0');
+      await page.getByRole('button', {name:'查看结算'}).click();
+      assert.match(await page.locator('.wb-ledger-row').last().innerText(), /你.*出局/s);
+    } finally { await browser.close(); }
   }));

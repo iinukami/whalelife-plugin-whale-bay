@@ -200,6 +200,9 @@
 .wb-cash-receipt span { white-space:nowrap }
 .wb-cash-receipt [data-flow="in"] { color:#176043 }
 .wb-cash-receipt [data-flow="out"] { color:#973b29 }
+.wb-creature-call { display:inline-block; margin-inline-start:.4em; font-size:.92em; font-style:normal; font-weight:600 }
+.wb-creature-call[data-mood="loss"] { color:#72594d }
+.wb-creature-call[data-mood="alarm"] { font-weight:800 }
 .wb-zoom::before { content:"⌖"; margin-right:3px; font-size:1.1em }
 .wb-follow::before { content:"◎"; margin-right:3px }
 .wb-dice-tray {
@@ -241,6 +244,13 @@
 .wb-detail-area { color:#705639; border:1px solid #c8b697; padding:1px 5px; margin-right:7px; border-radius:3px; font-size:.75em }
 .wb-detail-title { color:#273e37; font-family:"Noto Serif CJK SC","SimSun",serif; margin-right:7px }
 .wb-detail-terms { color:#4b554c; overflow-wrap:anywhere }
+.wb-detail-story { color:#394b42; line-height:1.5; overflow-wrap:anywhere }
+.wb-detail-story + .wb-detail-terms { display:block; font-size:.94em }
+@media (max-width:698px) and (orientation:portrait) {
+  .tile-details:has(.wb-detail-story) { max-height:min(7.5em,17dvh); overflow:auto }
+}
+.wb-out { border:1px solid #9e9c89; color:#54574c; background:#edeadd; border-radius:3px; padding:0 .3em; font:600 11px/1.5 "Microsoft YaHei",sans-serif; white-space:nowrap }
+.wb-seat:has(.wb-out:not([hidden])) .wb-pawn { filter:grayscale(.8) }
 .wb-seats { display:flex; flex-wrap:wrap; gap:6px; color:#2d443c; }
 .wb-seat { display:grid; grid-template-columns:auto 1fr; gap:3px 8px; align-items:center; padding:4px 8px; border-radius:5px; border:1px solid #d4c6aa; background:#fff6df; }
 .wb-seat[aria-current] { border-color:#b96f44; box-shadow:inset 2px 0 #b96f44 }

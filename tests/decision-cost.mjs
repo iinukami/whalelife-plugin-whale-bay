@@ -22,6 +22,7 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
   // Seed 1 reaches the bakery (85), seed 2 reaches a choice of routes.
   let state = newGame({inviteWhale:true, botCount:0}, scenario === 'junction' ? 2 : 1);
   state.current = 1;
+  if (scenario === 'empty-bag') state.players[1].inventory.compass = 0;
   if (scenario === 'rival') state.shops[5] = {owner:0, level:1};
   if (scenario === 'at-shop') state = act(state,'roll').state;
   const id = randomUUID(), at = new Date().toISOString();
@@ -118,7 +119,7 @@ async function play(scenario) {
       } else if (phase === 'buyout') {
         const plot = data.view.board?.[5];
         const trade = data.view.地图?.[5] ?? [plot.name,plot.owner,plot.level,plot.rent,plot.buyoutPrice];
-        assert.deepEqual(trade,['水手面包房',0,1,16,128], '知道原业主、已付租金和要约价格');
+        assert.deepEqual(trade,['水手面包房',0,1,16,170], '知道原业主、已付租金和要约价格');
         assert.equal(data.view.席况?.[1][1] ?? data.view.players[1].cash,304, '已扣租金后的最新现金');
         answer = {action:'buyout'};
       } else if (phase === 'buy') {
@@ -159,8 +160,8 @@ async function play(scenario) {
       assert.ok(decisions.some(row => row.phase === 'buyout'),'鲸鲸实际看到收购局面');
       assert.equal(land.board[5].owner,0);
       assert.equal(final.board[5].owner,1);
-      assert.equal(final.players[1].cash,176);
-      assert.equal(final.players[0].cash,464);
+      assert.equal(final.players[1].cash,134);
+      assert.equal(final.players[0].cash,506);
     } else {
       assert.deepEqual(decisions.map(row => row.phase),['roll','route','buy']);
       assert.equal(final.board[7].owner,null);
@@ -292,6 +293,26 @@ test('Web 切换人格后，原桌保留受邀人格的模型，未绑人格的�
     await resumeAndRead(json,oldId);
     assert.equal(JSON.parse(await readFile(path)).personaId,created.persona.id);
     assert.deepEqual(seen,['chat','chat','普通会话','turn']);
+  }));
+
+test('鲸鲸的背包空时直接掷骰，抵达空铺仍然由鲸鲸出价', {timeout:45000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json} = host;
+    const id = await putAtWhaleTurn(host,await app.sessions.current(),'empty-bag');
+    const phases = [];
+    app.llm.chat = async ({messages}) => {
+      const board = readModelTable(messages);
+      if (!board) return requestModelTable();
+      phases.push(board.view.phase);
+      return reply({action:board.view.phase === 'roll' ? 'roll' : 'buy'});
+    };
+    const match = await resumeAndRead(json,id);
+    if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') {
+      assert.deepEqual(phases,['buy']);
+      assert.equal(match.moves[0].automatic,'forced');
+    }
+    assert.equal(match.view.board[5].owner,1);
+    assert.equal(match.view.players[1].cash,235);
   }));
 
 for (const [scenario,name] of [['junction','岔路'],['rival','对手的店'],['interrupt','玩家在途插话'],['over-budget','超出鲸鲸自己定的开价']]) {

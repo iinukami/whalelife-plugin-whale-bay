@@ -1,0 +1,897 @@
+{
+  "roll": {
+    "state": {
+      "schema": "whale-bay-shops/shopfront-v1",
+      "seed": 9,
+      "current": 0,
+      "round": 1,
+      "phase": "roll",
+      "seq": 0,
+      "trail": [],
+      "players": [
+        {
+          "role": "human",
+          "name": "你",
+          "cash": 320,
+          "position": 0,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        },
+        {
+          "role": "bot",
+          "name": "阿帆",
+          "cash": 320,
+          "position": 0,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        }
+      ],
+      "shops": [
+        null,
+        {
+          "owner": 1,
+          "level": 2
+        },
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "dice": [],
+      "diceSeat": null,
+      "lastLanding": null,
+      "message": "各位店主在码头集合。第 18 轮打烊，按净资产排名。"
+    },
+    "view": {
+      "board": [
+        {
+          "id": 0,
+          "kind": "pier",
+          "name": "鲸湾码头"
+        },
+        {
+          "name": "船票小亭",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 55,
+          "id": 1,
+          "owner": 1,
+          "level": 2,
+          "rent": 20,
+          "upgradeCost": 52,
+          "buyoutPrice": 131
+        },
+        {
+          "name": "鱼丸摊",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 65,
+          "id": 2,
+          "owner": null,
+          "level": 0,
+          "rent": 12,
+          "upgradeCost": 36
+        },
+        {
+          "id": 3,
+          "kind": "event",
+          "name": "港务电台"
+        },
+        {
+          "name": "海盐冰室",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 75,
+          "id": 4,
+          "owner": null,
+          "level": 0,
+          "rent": 14,
+          "upgradeCost": 40
+        },
+        {
+          "name": "水手面包房",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 85,
+          "id": 5,
+          "owner": null,
+          "level": 0,
+          "rent": 16,
+          "upgradeCost": 44
+        },
+        {
+          "id": 6,
+          "kind": "market",
+          "name": "早潮鱼市"
+        },
+        {
+          "name": "贝壳花铺",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 80,
+          "id": 7,
+          "owner": null,
+          "level": 0,
+          "rent": 16,
+          "upgradeCost": 42
+        },
+        {
+          "id": 8,
+          "kind": "event",
+          "name": "漂流信筒"
+        },
+        {
+          "name": "渔网工坊",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 90,
+          "id": 9,
+          "owner": null,
+          "level": 0,
+          "rent": 18,
+          "upgradeCost": 46
+        },
+        {
+          "name": "小满酱园",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 100,
+          "id": 10,
+          "owner": null,
+          "level": 0,
+          "rent": 20,
+          "upgradeCost": 50
+        },
+        {
+          "name": "银鳞食堂",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 110,
+          "id": 11,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 54
+        },
+        {
+          "id": 12,
+          "kind": "event",
+          "name": "灯塔驿站"
+        },
+        {
+          "name": "海图书局",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 95,
+          "id": 13,
+          "owner": null,
+          "level": 0,
+          "rent": 18,
+          "upgradeCost": 48
+        },
+        {
+          "name": "海玻璃工坊",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 105,
+          "id": 14,
+          "owner": null,
+          "level": 0,
+          "rent": 20,
+          "upgradeCost": 54
+        },
+        {
+          "id": 15,
+          "kind": "event",
+          "name": "风向标"
+        },
+        {
+          "name": "灯影茶馆",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 115,
+          "id": 16,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 58
+        },
+        {
+          "name": "观潮照相馆",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 125,
+          "id": 17,
+          "owner": null,
+          "level": 0,
+          "rent": 24,
+          "upgradeCost": 62
+        },
+        {
+          "id": 18,
+          "kind": "market",
+          "name": "晚风夜市"
+        },
+        {
+          "name": "浪花唱片行",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 110,
+          "id": 19,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 56
+        },
+        {
+          "id": 20,
+          "kind": "event",
+          "name": "湾口公告栏"
+        },
+        {
+          "name": "风帆裁缝铺",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 120,
+          "id": 21,
+          "owner": null,
+          "level": 0,
+          "rent": 24,
+          "upgradeCost": 60
+        },
+        {
+          "name": "潮纹陶社",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 130,
+          "id": 22,
+          "owner": null,
+          "level": 0,
+          "rent": 26,
+          "upgradeCost": 64
+        },
+        {
+          "name": "月湾客栈",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 145,
+          "id": 23,
+          "owner": null,
+          "level": 0,
+          "rent": 28,
+          "upgradeCost": 70
+        }
+      ],
+      "items": [
+        {
+          "id": "compass",
+          "name": "定步骰",
+          "price": 24,
+          "description": "用掉一枚，自选走 1 至 6 格。"
+        },
+        {
+          "id": "wind",
+          "name": "顺风骰",
+          "price": 16,
+          "description": "用掉一枚，本回合掷三颗骰子。"
+        }
+      ],
+      "players": [
+        {
+          "role": "human",
+          "name": "你",
+          "cash": 320,
+          "position": 0,
+          "seat": 0,
+          "shopCount": 0,
+          "netWorth": 320,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        },
+        {
+          "role": "bot",
+          "name": "阿帆",
+          "cash": 320,
+          "position": 0,
+          "seat": 1,
+          "shopCount": 1,
+          "netWorth": 407,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        }
+      ],
+      "rankings": [
+        {
+          "seat": 1,
+          "worth": 407,
+          "rank": 1
+        },
+        {
+          "seat": 0,
+          "worth": 320,
+          "rank": 2
+        }
+      ],
+      "current": 0,
+      "round": 1,
+      "rules": "每轮掷两颗骰子，或消耗一枚背包道具代替普通掷骰。每轮掷骰前可买一件道具。奇数轮早潮鱼市开渡船，偶数轮晚风夜市开栈桥。经过岔口还有余步可付费抄近道。空铺可开店，自家店可扩至三级。落到对手地块时，与它沿街相邻且同属一人的店一次合收店租，当场转给业主，现金不足免收余款。公共格隔断连铺。同街四家全属一人时，一级店的单店租金翻倍，再计入合计。付租后可按该店开店及扩建总价的 1.5 倍向上取整收购，款归原主，等级保留。实际经过码头另领 75 贝币加每级店铺 8 贝币，到集市另领出摊收入。第 18 轮按现金加店铺原价与扩建投入结算。多人按净资产排名，同额并列。",
+      "rounds": 18,
+      "phase": "roll",
+      "finished": false,
+      "actions": [
+        {
+          "id": "roll",
+          "label": "掷骰子"
+        },
+        {
+          "id": "use-compass-1",
+          "label": "用定步骰走 1 格"
+        },
+        {
+          "id": "use-compass-2",
+          "label": "用定步骰走 2 格"
+        },
+        {
+          "id": "use-compass-3",
+          "label": "用定步骰走 3 格"
+        },
+        {
+          "id": "use-compass-4",
+          "label": "用定步骰走 4 格"
+        },
+        {
+          "id": "use-compass-5",
+          "label": "用定步骰走 5 格"
+        },
+        {
+          "id": "use-compass-6",
+          "label": "用定步骰走 6 格"
+        },
+        {
+          "id": "use-wind",
+          "label": "用顺风骰 · 掷三颗骰子"
+        },
+        {
+          "id": "stock-compass",
+          "label": "买定步骰 · 24 贝币"
+        },
+        {
+          "id": "stock-wind",
+          "label": "买顺风骰 · 16 贝币"
+        }
+      ],
+      "dice": [],
+      "diceSeat": null,
+      "lastLanding": null,
+      "message": "各位店主在码头集合。第 18 轮打烊，按净资产排名。",
+      "routes": [
+        {
+          "id": "ferry",
+          "name": "横湾渡船",
+          "from": 6,
+          "to": 15,
+          "fare": 18,
+          "parity": 1,
+          "open": true
+        },
+        {
+          "id": "bridge",
+          "name": "潮门栈桥",
+          "from": 18,
+          "to": 4,
+          "fare": 12,
+          "parity": 0,
+          "open": false
+        }
+      ],
+      "routeChoice": null,
+      "seq": 0,
+      "trail": [],
+      "lastMove": null,
+      "lastEvent": null,
+      "soloTarget": null
+    }
+  },
+  "buyout": {
+    "state": {
+      "schema": "whale-bay-shops/shopfront-v1",
+      "seed": 9,
+      "current": 0,
+      "round": 1,
+      "phase": "buyout",
+      "seq": 1,
+      "trail": [
+        {
+          "seq": 1,
+          "seat": 0,
+          "round": 1,
+          "move": {
+            "from": 0,
+            "path": [
+              1
+            ],
+            "kind": "roll",
+            "roll": true,
+            "dice": [
+              1
+            ]
+          },
+          "event": {
+            "tile": 1,
+            "kind": "rent",
+            "title": "店租到账",
+            "body": "船票小亭应收 20 贝币。向阿帆实付 20 贝币。"
+          },
+          "cashChanges": [
+            {
+              "seat": 0,
+              "delta": -20
+            },
+            {
+              "seat": 1,
+              "delta": 20
+            }
+          ]
+        }
+      ],
+      "players": [
+        {
+          "role": "human",
+          "name": "你",
+          "cash": 300,
+          "position": 1,
+          "inventory": {
+            "compass": 0,
+            "wind": 1
+          }
+        },
+        {
+          "role": "bot",
+          "name": "阿帆",
+          "cash": 340,
+          "position": 0,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        }
+      ],
+      "shops": [
+        null,
+        {
+          "owner": 1,
+          "level": 2
+        },
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "dice": [
+        1
+      ],
+      "diceSeat": 0,
+      "lastLanding": 1,
+      "message": "你用定步骰走 1 格，抵达船票小亭。 船票小亭应收 20 贝币。向阿帆实付 20 贝币。 可再付 131 贝币向阿帆收购船票小亭（2 级）。"
+    },
+    "view": {
+      "board": [
+        {
+          "id": 0,
+          "kind": "pier",
+          "name": "鲸湾码头"
+        },
+        {
+          "name": "船票小亭",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 55,
+          "id": 1,
+          "owner": 1,
+          "level": 2,
+          "rent": 20,
+          "upgradeCost": 52,
+          "buyoutPrice": 131
+        },
+        {
+          "name": "鱼丸摊",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 65,
+          "id": 2,
+          "owner": null,
+          "level": 0,
+          "rent": 12,
+          "upgradeCost": 36
+        },
+        {
+          "id": 3,
+          "kind": "event",
+          "name": "港务电台"
+        },
+        {
+          "name": "海盐冰室",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 75,
+          "id": 4,
+          "owner": null,
+          "level": 0,
+          "rent": 14,
+          "upgradeCost": 40
+        },
+        {
+          "name": "水手面包房",
+          "kind": "shop",
+          "group": "码头街",
+          "price": 85,
+          "id": 5,
+          "owner": null,
+          "level": 0,
+          "rent": 16,
+          "upgradeCost": 44
+        },
+        {
+          "id": 6,
+          "kind": "market",
+          "name": "早潮鱼市"
+        },
+        {
+          "name": "贝壳花铺",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 80,
+          "id": 7,
+          "owner": null,
+          "level": 0,
+          "rent": 16,
+          "upgradeCost": 42
+        },
+        {
+          "id": 8,
+          "kind": "event",
+          "name": "漂流信筒"
+        },
+        {
+          "name": "渔网工坊",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 90,
+          "id": 9,
+          "owner": null,
+          "level": 0,
+          "rent": 18,
+          "upgradeCost": 46
+        },
+        {
+          "name": "小满酱园",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 100,
+          "id": 10,
+          "owner": null,
+          "level": 0,
+          "rent": 20,
+          "upgradeCost": 50
+        },
+        {
+          "name": "银鳞食堂",
+          "kind": "shop",
+          "group": "渔市巷",
+          "price": 110,
+          "id": 11,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 54
+        },
+        {
+          "id": 12,
+          "kind": "event",
+          "name": "灯塔驿站"
+        },
+        {
+          "name": "海图书局",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 95,
+          "id": 13,
+          "owner": null,
+          "level": 0,
+          "rent": 18,
+          "upgradeCost": 48
+        },
+        {
+          "name": "海玻璃工坊",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 105,
+          "id": 14,
+          "owner": null,
+          "level": 0,
+          "rent": 20,
+          "upgradeCost": 54
+        },
+        {
+          "id": 15,
+          "kind": "event",
+          "name": "风向标"
+        },
+        {
+          "name": "灯影茶馆",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 115,
+          "id": 16,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 58
+        },
+        {
+          "name": "观潮照相馆",
+          "kind": "shop",
+          "group": "灯塔路",
+          "price": 125,
+          "id": 17,
+          "owner": null,
+          "level": 0,
+          "rent": 24,
+          "upgradeCost": 62
+        },
+        {
+          "id": 18,
+          "kind": "market",
+          "name": "晚风夜市"
+        },
+        {
+          "name": "浪花唱片行",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 110,
+          "id": 19,
+          "owner": null,
+          "level": 0,
+          "rent": 22,
+          "upgradeCost": 56
+        },
+        {
+          "id": 20,
+          "kind": "event",
+          "name": "湾口公告栏"
+        },
+        {
+          "name": "风帆裁缝铺",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 120,
+          "id": 21,
+          "owner": null,
+          "level": 0,
+          "rent": 24,
+          "upgradeCost": 60
+        },
+        {
+          "name": "潮纹陶社",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 130,
+          "id": 22,
+          "owner": null,
+          "level": 0,
+          "rent": 26,
+          "upgradeCost": 64
+        },
+        {
+          "name": "月湾客栈",
+          "kind": "shop",
+          "group": "潮汐坊",
+          "price": 145,
+          "id": 23,
+          "owner": null,
+          "level": 0,
+          "rent": 28,
+          "upgradeCost": 70
+        }
+      ],
+      "items": [
+        {
+          "id": "compass",
+          "name": "定步骰",
+          "price": 24,
+          "description": "用掉一枚，自选走 1 至 6 格。"
+        },
+        {
+          "id": "wind",
+          "name": "顺风骰",
+          "price": 16,
+          "description": "用掉一枚，本回合掷三颗骰子。"
+        }
+      ],
+      "players": [
+        {
+          "role": "human",
+          "name": "你",
+          "cash": 300,
+          "position": 1,
+          "seat": 0,
+          "shopCount": 0,
+          "netWorth": 300,
+          "inventory": {
+            "compass": 0,
+            "wind": 1
+          }
+        },
+        {
+          "role": "bot",
+          "name": "阿帆",
+          "cash": 340,
+          "position": 0,
+          "seat": 1,
+          "shopCount": 1,
+          "netWorth": 427,
+          "inventory": {
+            "compass": 1,
+            "wind": 1
+          }
+        }
+      ],
+      "rankings": [
+        {
+          "seat": 1,
+          "worth": 427,
+          "rank": 1
+        },
+        {
+          "seat": 0,
+          "worth": 300,
+          "rank": 2
+        }
+      ],
+      "current": 0,
+      "round": 1,
+      "rules": "每轮掷两颗骰子，或消耗一枚背包道具代替普通掷骰。每轮掷骰前可买一件道具。奇数轮早潮鱼市开渡船，偶数轮晚风夜市开栈桥。经过岔口还有余步可付费抄近道。空铺可开店，自家店可扩至三级。落到对手地块时，与它沿街相邻且同属一人的店一次合收店租，当场转给业主，现金不足免收余款。公共格隔断连铺。同街四家全属一人时，一级店的单店租金翻倍，再计入合计。付租后可按该店开店及扩建总价的 1.5 倍向上取整收购，款归原主，等级保留。实际经过码头另领 75 贝币加每级店铺 8 贝币，到集市另领出摊收入。第 18 轮按现金加店铺原价与扩建投入结算。多人按净资产排名，同额并列。",
+      "rounds": 18,
+      "phase": "buyout",
+      "finished": false,
+      "actions": [
+        {
+          "id": "buyout",
+          "label": "收购船票小亭 · 131 贝币"
+        },
+        {
+          "id": "pass",
+          "label": "保留现金"
+        }
+      ],
+      "dice": [
+        1
+      ],
+      "diceSeat": 0,
+      "lastLanding": 1,
+      "message": "你用定步骰走 1 格，抵达船票小亭。 船票小亭应收 20 贝币。向阿帆实付 20 贝币。 可再付 131 贝币向阿帆收购船票小亭（2 级）。",
+      "routes": [
+        {
+          "id": "ferry",
+          "name": "横湾渡船",
+          "from": 6,
+          "to": 15,
+          "fare": 18,
+          "parity": 1,
+          "open": true
+        },
+        {
+          "id": "bridge",
+          "name": "潮门栈桥",
+          "from": 18,
+          "to": 4,
+          "fare": 12,
+          "parity": 0,
+          "open": false
+        }
+      ],
+      "routeChoice": null,
+      "seq": 1,
+      "trail": [
+        {
+          "seq": 1,
+          "seat": 0,
+          "round": 1,
+          "move": {
+            "from": 0,
+            "path": [
+              1
+            ],
+            "kind": "roll",
+            "roll": true,
+            "dice": [
+              1
+            ]
+          },
+          "event": {
+            "tile": 1,
+            "kind": "rent",
+            "title": "店租到账",
+            "body": "船票小亭应收 20 贝币。向阿帆实付 20 贝币。"
+          },
+          "cashChanges": [
+            {
+              "seat": 0,
+              "delta": -20
+            },
+            {
+              "seat": 1,
+              "delta": 20
+            }
+          ]
+        }
+      ],
+      "lastMove": {
+        "seq": 1,
+        "seat": 0,
+        "from": 0,
+        "path": [
+          1
+        ],
+        "kind": "roll",
+        "roll": true,
+        "dice": [
+          1
+        ]
+      },
+      "lastEvent": {
+        "seq": 1,
+        "seat": 0,
+        "tile": 1,
+        "kind": "rent",
+        "title": "店租到账",
+        "body": "船票小亭应收 20 贝币。向阿帆实付 20 贝币。"
+      },
+      "soloTarget": null
+    }
+  }
+}

@@ -3,15 +3,34 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { pawnForSeat, pawnIcon } from './pawns.js';
+import { creatureReaction } from './sound.js';
 
 const roles = { human: '玩家', whale: '鲸鲸', bot: '机器人' };
 const kindNames = { pier: '码头', event: '港湾事件', market: '集市', shop: '铺面' };
 const descriptions = {
   pier: '经过或抵达码头可以领取营业款。',
-  market: '抵达集市可领取经营收益。',
+  market: '抵达集市可领取经营收益，也能在这里买遥控骰。',
   event: '在这处地标会遇到港湾事件。',
 };
 const marks = { reward: '收款', cost: '支出', rent: '租金', buy: '开店', buyout: '收购', upgrade: '扩建', supplies:'补给', choice: '港湾事件', market: '赶集', pier: '回港' };
+const shopStories = {
+  1: '窗口的黄铜夹上挂着下一班船的票。起雾时，售票人凭汽笛声翻牌。',
+  2: '第一锅鱼丸给赶早船的人。汤勺敲两下锅沿，排队的水手就把碗递了过来。',
+  4: '老板把一撮盐撒在刨冰尖上。靠窗那张方桌，午后总能吹到穿堂风。',
+  5: '船还没靠岸，烤炉已经烧热。面包师把长面包烤得皮厚，好让水手带去远航。',
+  7: '花盆是渔船带回来的大贝壳。买花的人挑好一盆，店主就用旧网绳打个提手。',
+  9: '窗下拉着半张还没补好的渔网。老师傅手里的木梭来回穿，把破洞织得几乎认不出。',
+  10: '一排酱缸沿墙晒太阳。雨点刚落，隔壁的孩子就跑来帮忙扣上竹盖。',
+  11: '黑板上每天只写今早上岸的鱼。鱼贩收完摊，会从后门端走留给他的那碗汤。',
+  13: '门旁的抽屉专放旧海图。有些礁石没印在纸上，是回来换书的船长用铅笔添的。',
+  14: '工匠把潮水磨圆的玻璃按颜色分进木格。稀罕的钴蓝色，要攒好久才够做一盏灯。',
+  16: '夜班守塔人下楼时，炉上还有一壶热茶。窗纸会随着灯塔的转动，一阵亮一阵暗。',
+  17: '门里的墙上贴着同一块礁石的四季照片。拍全家福时，摄影师会等浪花刚好翻白。',
+  19: '橱窗边留着一副耳机。掌柜翻动旧唱片时，熟客能从第一声沙沙响认出曲子。',
+  21: '卷尺挂在旧桅杆钩上。裁缝补完大帆，总把剩下的小块帆布缝成耐磨的口袋。',
+  22: '陶碗还软的时候，师傅拿一截麻绳在碗沿轻轻滚过。烧好后就有了一圈小浪。',
+  23: '客房钥匙各系着一枚木头小船。晚归的人轻轻摇门绳，柜台后的铃就会响。',
+};
 const landmarks = new Set([0, 6, 12, 18]);
 const scenes = new WeakMap();
 const movingScenes = new Set();
@@ -174,10 +193,14 @@ export function renderPlayers({ match, root }) {
     .find(item => item?.live && item.matchId === match.id);
   players.forEach((player, seat) => {
     const card = element('div', 'wb-seat');
-    if (!match.finished && seat === current)
+    card.dataset.seatCard = seat;
+    const out = scene ? scene.eliminated.has(seat) : Boolean(player.eliminated);
+    if (!out && !match.finished && seat === current)
       card.setAttribute('aria-current', 'true');
     const heading = element('div', 'wb-seat-heading');
-    heading.append(pawn(match, seat), element('strong', 'wb-seat-name', player.name));
+    const badge = element('small', 'wb-out', '出局');
+    badge.hidden = !out;
+    heading.append(pawn(match, seat), element('strong', 'wb-seat-name', player.name), badge);
     const balance = element('p', 'wb-seat-balance');
     const cash = element('b', '', scene?.balances[seat] ?? player.cash);
     cash.dataset.cashSeat = seat;
@@ -201,6 +224,21 @@ export function renderPlayers({ match, root }) {
     strip.append(card);
   });
   root.replaceChildren(strip);
+}
+
+// The host can publish several turns at once. Expose only the seats the board
+// has actually drawn so a second view can follow the same movement and receipts.
+export function playbackFrame(board, matchId) {
+  const scene = scenes.get(board);
+  if (!scene?.playing || scene.matchId !== matchId) return null;
+  const shopCounts = scene.positions.map(() => 0);
+  for (const plot of scene.plots) if (plot.owner != null) shopCounts[plot.owner]++;
+  return {
+    current:scene.actor, round:scene.round,
+    players:scene.positions.map((position, seat) => ({
+      position, cash:scene.balances[seat], shopCount:shopCounts[seat], eliminated:scene.eliminated.has(seat),
+    })),
+  };
 }
 
 function drawRoutes(scene) {
@@ -299,6 +337,10 @@ function selectStop(scene, index) {
   const area = element('span', 'wb-detail-area', tile.group || kindNames[tile.kind]);
   const terms = element('span', 'wb-detail-terms', placeDescription(tile, scene.view.players, scene.view));
   scene.details.replaceChildren(area, name, terms);
+  if (scene.inspected === index && shopStories[index]) {
+    const story = element('span', 'wb-detail-story', shopStories[index]);
+    name.after(story);
+  }
   if (scene.propertySeat != null && !scene.plots.some(plot => plot.owner === scene.propertySeat))
     scene.propertySeat = null;
   if (scene.propertySeat != null) {
@@ -362,6 +404,7 @@ function actorPoint(scene) {
 }
 
 function inspectTile(scene, tile, keepMenu = false) {
+  scene.inspected = tile;
   if (!keepMenu) scene.propertySeat = null;
   if (!scene.preview || scene.camera !== 'overview') {
     cameraMode(scene, 'browse');
@@ -414,7 +457,7 @@ function newScene(board, details, match, preview) {
     board, details, section, stage, port, zoom, follow, toast, receipt, dice, canvas, line, cameraRevision:0,
     matchId: match.id, match, preview, view: match.view,
     plots: match.view.board.slice(), point: null, propertySeat: null, generation: visibilityRevision,
-    buttons: [], tokens: [], positions: [], balances:match.view.players.map(player => player.cash), selected: null,
+    buttons: [], tokens: [], positions: [], balances:match.view.players.map(player => player.cash), eliminated:new Set(), selected: null,
     queue: [], playing: false, lastSeq: null, notified: false, epoch: 0,
   };
 
@@ -460,6 +503,7 @@ function newScene(board, details, match, preview) {
   });
   zoom.addEventListener('click', () => {
     scene.propertySeat = null;
+    scene.inspected = null;
     cameraMode(scene, scene.camera === 'overview' ? preview ? 'browse' : 'follow' : 'overview');
     if (scene.camera === 'overview') port.scrollTo(0, 0);
     else centerAt(scene, preview ? stops[scene.selected ?? 0] : actorPoint(scene));
@@ -467,6 +511,7 @@ function newScene(board, details, match, preview) {
   });
   follow.addEventListener('click', () => {
     scene.propertySeat = null;
+    scene.inspected = null;
     cameraMode(scene, 'follow');
     centerAt(scene, actorPoint(scene), true);
     selectStop(scene, scene.positions[scene.playing ? scene.actor : scene.view.current] ?? 0);
@@ -512,12 +557,15 @@ function newScene(board, details, match, preview) {
 function positionPawns(scene, positions) {
   scene.positions = [...positions];
   scene.tokens.forEach((token, seat) => {
+    token.hidden = scene.eliminated.has(seat);
+    if (token.hidden) return;
     const pos = positions[seat];
     if (!stops[pos]) return;
     token.style.left = stops[pos][0] + '%';
     token.style.top = stops[pos][1] + '%';
-    const count = positions.filter(p => p === pos).length;
-    const index = positions.slice(0, seat).filter(p => p === pos).length;
+    const sharesStop = (p, index) => p === pos && !scene.eliminated.has(index);
+    const count = positions.filter(sharesStop).length;
+    const index = positions.slice(0, seat).filter(sharesStop).length;
     token.style.setProperty('--fan-index', index - (count - 1) / 2);
     token.style.zIndex = String(seat === scene.actor ? 40 : 25 + index);
   });
@@ -637,6 +685,7 @@ function cancelMotion(scene) {
   clearTrail(scene);
   scene.tokens.forEach(token => token.classList.remove('wb-moving'));
   showDice(scene, [], false);
+  syncEliminations(scene);
   positionPawns(scene, scene.view.players.map(p => p.position));
   syncPlots(scene);
   syncBalances(scene);
@@ -659,9 +708,9 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) visibleSince = Date.now();
 });
 
-function cue(scene, kind) {
+function cue(scene, kind, reaction) {
   if (!attached(scene) || document.hidden) return;
-  scene.section.dispatchEvent(new CustomEvent('whale-bay:sound', { bubbles: true, detail: { cue: kind } }));
+  scene.section.dispatchEvent(new CustomEvent('whale-bay:sound', { bubbles: true, detail: { cue: kind, ...reaction } }));
 }
 
 function showDice(scene, values, rolling) {
@@ -683,7 +732,7 @@ function showDice(scene, values, rolling) {
   scene.dice.classList.toggle('rolling', rolling);
 }
 
-function showEvent(scene, entry) {
+function showEvent(scene, entry, playSound) {
   const event = entry.event;
   if (!event) return;
   const tag = element('span', 'wb-ticket-type', marks[event.kind] || '港湾消息');
@@ -694,7 +743,7 @@ function showEvent(scene, entry) {
   scene.toast.hidden = false;
   const sound = event.kind === 'buyout' || event.kind === 'supplies' ? 'buy'
     : ['buy', 'upgrade', 'rent', 'market'].includes(event.kind) ? event.kind : 'event';
-  cue(scene, sound);
+  if (playSound) cue(scene, sound);
   clearTimeout(scene.hideToast);
   scene.hideToast = setTimeout(() => { scene.toast.hidden = true; }, event.kind === 'choice' ? 5200 : 3400);
 }
@@ -780,10 +829,11 @@ function walkBlock(scene, token, points, prefix, fast, current) {
   });
 }
 
-function revealPurchase(scene, entry) {
+function revealPlots(scene, entry) {
   const event = entry.event;
-  if (!entry.shop && event?.kind !== 'buy' && event?.kind !== 'upgrade' && event?.kind !== 'buyout') return;
-  const index = entry.shop?.id ?? event.tile;
+  const purchase = entry.shop || ['buy', 'upgrade', 'buyout'].includes(event?.kind);
+  if (!entry.shopUpdates?.length && !purchase) return;
+  const index = entry.shop?.id ?? event?.tile;
   if (entry.shopUpdates?.length) {
     for (const patch of entry.shopUpdates) {
       const plot = { ...scene.plots[patch.id], ...patch };
@@ -802,7 +852,7 @@ function revealPurchase(scene, entry) {
   }
   drawRoutes(scene);
   paintShopCounts(scene);
-  scene.buttons[index].classList.add('wb-new-shop');
+  if (purchase && scene.plots[index]?.owner != null) scene.buttons[index].classList.add('wb-new-shop');
   if (scene.selected != null) selectStop(scene, scene.selected);
 }
 
@@ -835,9 +885,27 @@ function syncBalances(scene) {
   paintBalances(scene);
 }
 
-function flashBalances(scene, changes) {
-  if (!changes?.length) return;
+function paintEliminations(scene) {
+  if (!scene.live) return;
+  for (const strip of scene.board.ownerDocument.querySelectorAll('.wb-seats')) {
+    if (strip.dataset.matchId !== scene.matchId) continue;
+    for (const card of strip.querySelectorAll('[data-seat-card]')) {
+      const out = scene.eliminated.has(Number(card.dataset.seatCard));
+      card.querySelector('.wb-out').hidden = !out;
+      if (out) card.removeAttribute('aria-current');
+    }
+  }
+}
+
+function syncEliminations(scene) {
+  scene.eliminated = new Set(scene.view.players.flatMap((player, seat) => player.eliminated ? [seat] : []));
+  paintEliminations(scene);
+}
+
+function flashBalances(scene, changes, eventKind) {
+  if (!changes?.length) return false;
   const receipt = [];
+  let leadReaction;
   for (const {seat, delta} of changes) {
     const token = scene.tokens[seat];
     if (!token || !delta) continue;
@@ -852,14 +920,28 @@ function flashBalances(scene, changes) {
     const amount = element('span', '', scene.view.players[seat].name + ' ' + signed);
     amount.dataset.flow = flow;
     amount.dataset.seat = seat;
+    if (scene.view.players[seat].role === 'bot') {
+      const piece = pawnForSeat(scene.match, seat);
+      const reaction = creatureReaction(piece.id, delta, scene.balances[seat], eventKind);
+      if (reaction) {
+        const call = element('i', 'wb-creature-call', reaction.call);
+        call.dataset.mood = reaction.mood;
+        call.title = piece.name + (reaction.mood === 'gain' ? '得意地叫了两声' : reaction.mood === 'alarm' ? '大吃一惊' : '闷闷地叫了一声');
+        amount.append(call);
+        // Both seats emote on a transfer. Only the more salient call takes the sound channel.
+        if (!leadReaction || reaction.mood === 'alarm' || leadReaction.mood === 'gain') leadReaction = reaction;
+      }
+    }
     receipt.push(amount);
   }
-  if (!receipt.length) return;
+  if (!receipt.length) return false;
+  if (leadReaction) cue(scene, 'creature', leadReaction);
   paintBalances(scene);
   scene.receipt.replaceChildren(...receipt);
   scene.receipt.hidden = false;
   clearTimeout(scene.hideReceipt);
   scene.hideReceipt = setTimeout(() => { scene.receipt.hidden = true; }, 2400);
+  return Boolean(leadReaction);
 }
 
 async function travel(scene, entry, epoch) {
@@ -869,18 +951,28 @@ async function travel(scene, entry, epoch) {
   const fast = scene.queue.length > 3;
   const total = move?.path?.length ?? 0;
   const cashLeft = new Map((entry.cashChanges || []).map(({seat,delta}) => [seat,delta]));
+  let settled = false;
+  let creatureSpoke = false;
   function payAtStep(step) {
     const changes = (entry.cashSteps || []).filter(change => change.step === step);
     for (const {seat,delta} of changes) cashLeft.set(seat,(cashLeft.get(seat) || 0) - delta);
     flashBalances(scene, changes);
     return changes.map(({delta}) => ' · ' + (delta > 0 ? '收入 ' : '支付 ') + Math.abs(delta) + ' 贝币').join('');
   }
-  function settleCash() {
+  function settle() {
+    if (settled) return;
+    settled = true;
     const changes = Array.from(cashLeft, ([seat,delta]) => ({seat,delta})).filter(change => change.delta);
-    flashBalances(scene, changes);
-    cashLeft.clear();
+    creatureSpoke = flashBalances(scene, changes, entry.event?.kind);
+    revealPlots(scene, entry);
+    if (entry.eliminatedSeats?.length) {
+      for (const seat of entry.eliminatedSeats) scene.eliminated.add(seat);
+      paintEliminations(scene);
+      positionPawns(scene, scene.positions);
+    }
   }
   const player = scene.view.players[seat].name;
+  scene.round = entry.round ?? scene.round;
   let tile = move?.from ?? scene.positions[seat];
   const nameAt = index => scene.plots[index]?.name || '';
   highlightActor(scene, seat);
@@ -896,7 +988,7 @@ async function travel(scene, entry, epoch) {
     const departureCash = payAtStep(0);
     if (move.roll) {
       const values = move.dice || scene.view.dice;
-      const how = values.length === 1 ? '用定步骰选了 ' : values.length === 3 ? '用顺风骰掷出 ' : '掷出 ';
+      const how = values.length === 1 ? '用遥控骰选了 ' : values.length === 3 ? '用顺风骰掷出 ' : '掷出 ';
       showDice(scene, values, !reduced);
       reportStep(scene, entry, 'roll', tile, 0, total, player + how + values.join(' + ') + '，从' + nameAt(tile) + '出发' + departureCash + '。');
       cue(scene, 'roll');
@@ -949,18 +1041,17 @@ async function travel(scene, entry, epoch) {
     if (!current()) return;
     if (total) {
       label.textContent = player + ' · 抵达';
-      cue(scene, 'land');
       if (scene.camera !== 'browse') selectStop(scene, tile);
-      settleCash();
+      settle();
+      if (!creatureSpoke) cue(scene, 'land');
       reportStep(scene, entry, 'land', tile, total, total, player + '停在' + nameAt(tile) + '。');
       await sleep(fast ? 255 : 460);
     }
   }
   if (!current()) return;
-  revealPurchase(scene, entry);
-  settleCash();
+  settle();
   if (entry.event) {
-    showEvent(scene, entry);
+    showEvent(scene, entry, !creatureSpoke);
     // This receipt belongs to the event. The frame's net cash also includes
     // earlier boarding fares, purchases and pier income from the same action.
     reportStep(scene, entry, 'event', entry.event.tile, total, total, entry.event.body);
@@ -970,8 +1061,10 @@ async function travel(scene, entry, epoch) {
 
 function syncScene(scene, selectCurrent = false) {
   const {view} = scene;
+  scene.round = view.round;
   syncPlots(scene);
   syncBalances(scene);
+  syncEliminations(scene);
   highlightActor(scene, view.current);
   positionPawns(scene, view.players.map(p => p.position));
   for (const token of scene.tokens) token.querySelector('.wb-piece-name').textContent = token.title;
@@ -1063,6 +1156,7 @@ export function renderRanking({ match, root }) {
       element('strong', 'wb-ledger-name', player.name),
       element('strong', 'wb-ledger-worth', (entry.worth ?? entry.total) + ' 贝币'),
     );
+    if (player.eliminated) row.querySelector('.wb-ledger-name').after(element('small', 'wb-out', '出局'));
     list.append(row);
   });
   root.replaceChildren(heading, list);

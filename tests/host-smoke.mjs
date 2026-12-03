@@ -130,3 +130,74 @@ test('旧局保留原游戏身份与快照，新游戏只接管自己的对局',
     assert.equal((await json(api + '?id=' + id)).match.gameId, legacy.gameId);
     assert.equal(await readFile(path, 'utf8'), saved);
   }));
+
+test('从 0.7.1 已缓存的合法行动续局：重报收购价与下架按钮均不扣款，重试不能重复执行', {timeout:120000}, () =>
+  withIsolatedHost(async ({app, root, json, request}) => {
+    // Complete state and public views from the published 0.7.1 engine. The
+    // purchase quote follows an actual one-step roll onto a level-two shop.
+    const fixtures = JSON.parse(await readFile(new URL('fixtures/table-0.7.1.json', import.meta.url), 'utf8'));
+    async function resume(snapshot) {
+      await json('/api/session/current', {create:true});
+      const {id:sessionId} = await json('/api/session/current');
+      const {state, view} = snapshot;
+      const id = randomUUID();
+      const match = {
+        id, sessionId, gameId, title:'鲸湾商街', startedAt:'2026-01-01T00:00:00Z', version:1,
+        roles:['human','bot'], state, view, finished:false, keepReflection:false, contextMode:'off',
+        reflectionStatus:'off', seenChat:0, events:[],
+        moves:[{seq:0,round:view.round,seat:null,action:'保存棋盘',view}],
+      };
+      const file = join(root,'plugins/games/data/matches',id + '.json');
+      await writeFile(file, JSON.stringify(match), {flag:'wx'});
+      await app.runtime.action('games','reload');
+      const active = (await json(api)).active;
+      assert.equal(active.id,id);
+      assert.deepEqual(active.view,view);
+      return {id, active, file};
+    }
+    const submit = (active, action) => json(api,{op:'action',id:active.id,version:active.version,action});
+    const archive = async id => (await json(api+'?id='+id)).match;
+    const balances = view => view.players.map(player => player.cash);
+
+    const quote = await resume(fixtures.buyout);
+    assert.equal(quote.active.view.actions[0].label, '收购船票小亭 · 131 贝币');
+    await submit(quote.active,'buyout');
+    const updated = (await json(api)).active;
+    assert.equal(updated.view.actions[0].label, '收购船票小亭 · 174 贝币');
+    assert.equal(updated.view.current,0);
+    assert.deepEqual(balances(updated.view),[300,340]);
+    assert.deepEqual([updated.view.board[1].owner,updated.view.board[1].level],[1,2]);
+    assert.match(updated.view.message,/174 贝币.*本次未扣款/);
+    assert.deepEqual((await archive(quote.id)).moves[0].view,fixtures.buyout.view);
+    const retry = await request(api,{op:'action',id:quote.id,version:quote.active.version,action:'buyout'});
+    assert.equal(retry.status,400);
+    assert.equal((await json(api)).active.version,updated.version);
+    await submit(updated,'buyout');
+    const completed = await archive(quote.id);
+    const trade = completed.moves.find(move => move.seat === 0 && move.action === updated.view.actions[0].label);
+    assert.ok(trade);
+    assert.deepEqual(balances(trade.view),[126,514]);
+    assert.deepEqual([trade.view.board[1].owner,trade.view.board[1].level],[0,2]);
+    assert.deepEqual(completed.moves[0].view,fixtures.buyout.view);
+
+    for (const retired of ['stock-compass','stock-wind','use-wind']) {
+      const stale = await resume(fixtures.roll);
+      assert.ok(stale.active.view.actions.some(action => action.id === retired));
+      await submit(stale.active,retired);
+      const changed = (await json(api)).active;
+      assert.equal(changed.id,stale.id);
+      assert.equal(changed.version,stale.active.version+1);
+      assert.deepEqual(balances(changed.view),[320,320]);
+      assert.deepEqual(changed.view.players.map(player => player.position),[0,0]);
+      assert.deepEqual(changed.view.players[0].inventory,{compass:1});
+      assert.equal(changed.view.lastMove,null);
+      assert.equal(changed.view.current,0);
+      assert.ok(!changed.view.actions.some(action => action.id.startsWith('stock-') || action.id === 'use-wind'));
+      assert.match(changed.view.message,/重新选择/);
+      const rejected = await request(api,{op:'action',id:changed.id,version:changed.version,action:retired});
+      assert.equal(rejected.status,400);
+      const saved = JSON.parse(await readFile(stale.file,'utf8'));
+      assert.equal(saved.state.seed,fixtures.roll.state.seed);
+      assert.deepEqual(saved.moves[0].view,fixtures.roll.view);
+    }
+  }));

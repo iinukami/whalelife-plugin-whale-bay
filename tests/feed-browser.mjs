@@ -51,6 +51,8 @@ test('结算后在原桌发言，由安装的父插件登记、回复并在刷�
       assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
       const page = await context.newPage();
       await page.goto(origin + table);
+      await page.locator('#chat-tools').click();
+      assert.equal(await page.locator('#desk-dialog iframe, #desk-dialog .wb-map').count(),0);
       await page.getByRole('textbox',{name:'本桌公开消息'}).fill(text);
       await page.getByRole('button',{name:'发送',exact:true}).click();
       const notes = page.locator('#notes');
@@ -119,6 +121,18 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       assert.equal(await all.getAttribute('aria-pressed'), 'true');
       assert.deepEqual(await notes.locator('.note-text').allTextContents(), events.map(event => event.text));
       assert.ok(await input.isDisabled());
+      await page.locator('#chat-tools').click();
+      const info = page.getByRole('dialog', {name:'对局信息'});
+      await info.locator('#notes').waitFor();
+      assert.equal(await info.locator('iframe, #game-board, .wb-map').count(), 0);
+      assert.equal(await info.locator('#info-turn').textContent(), '已结算');
+      assert.match(await info.locator('#info-round').textContent(), /第 \d+ \/ \d+ 轮/);
+      await info.locator('#info-seats-label').click();
+      assert.equal(await info.locator('#info-roster li').count(), snapshot.active.view.players.length);
+      assert.ok(await info.locator('#voice-tools').isHidden());
+      assert.ok(await info.locator('#chat-input').isDisabled());
+      await page.keyboard.press('Escape');
+      await page.locator('#playing #chat-panel').waitFor();
       await page.getByRole('button', {name:'查看结算'}).click();
       await page.locator('#desk-dialog .wb-ledger').waitFor();
       await page.locator('#close-dialog').click();
@@ -137,10 +151,46 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
         events.filter(event => event.kind !== 'chat').map(event => event.text));
 
       snapshot.active.chat = {canSendAfterFinish:true};
+      snapshot.hearing = true;
       await page.waitForFunction(() => !document.querySelector('#chat-input').disabled);
       await all.click();
-      const text = '打烊了，我们下次还走渡口吗？';
+      await input.fill('打烊了，');
+      await page.setViewportSize({width:390,height:720});
+      await page.locator('#chat-tools').click();
+      await info.locator('#voice-upload').waitFor();
+      assert.equal(await info.locator('#chat-input').inputValue(), '打烊了，');
+      assert.equal(await info.locator('#notes-all').getAttribute('aria-pressed'),'true');
+      assert.ok(await info.locator('#notes').evaluate(el => el.clientHeight >= 90 && el.scrollWidth === el.clientWidth));
+      assert.ok(await info.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await info.locator('#voice-file').setInputFiles({name:'损坏的录音.wav',mimeType:'audio/wav',buffer:Buffer.from('bad')});
+      await info.getByText(/浏览器读不到这段声音/).waitFor();
+      assert.equal(await input.inputValue(), '打烊了，');
+      const recognized = '我们下次还走渡口吗？';
+      let uploads = 0;
+      await page.route(origin + '/plugins/games/hearing?**', async route => {
+        const request = route.request();
+        assert.equal(request.method(), 'POST');
+        assert.equal(new URL(request.url()).searchParams.get('id'), match.id);
+        assert.equal(request.headers()['content-type'], 'audio/wav');
+        const audio = request.postDataBuffer();
+        assert.equal(audio.toString('ascii',0,4), 'RIFF');
+        assert.equal(audio.readUInt32LE(24), 16000);
+        uploads++;
+        return route.fulfill({json:{text:recognized}});
+      });
+      // One hundred milliseconds of silence in an 8 kHz mono PCM WAV.
+      const sample = Buffer.from('524946466406000057415645666d74201000000001000100401f0000803e0000020010006461746140060000', 'hex');
+      await info.locator('#voice-file').setInputFiles({name:'桌边录音.wav', mimeType:'audio/wav', buffer:Buffer.concat([sample,Buffer.alloc(1600)])});
+      await info.getByText('文字已放入输入框，请核对后发送。').waitFor();
+      const text = '打烊了，' + recognized;
+      assert.equal(await input.inputValue(), '打烊了， ' + recognized);
+      assert.equal(uploads, 1);
+      assert.equal(sent.length, 0, '转写只改草稿，需店主确认后才发送');
       await input.fill(text);
+      await page.locator('#close-dialog').click();
+      await page.locator('#playing #chat-input').waitFor();
+      assert.equal(await input.inputValue(),text);
+      await page.locator('#chat-tools').click();
       await page.locator('#chat-submit').click();
       const postgame = notes.locator('.note-chat').filter({hasText:text});
       await postgame.getByText('局后', {exact:true}).waitFor();
@@ -151,7 +201,9 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       assert.deepEqual((await json(api)).active.view, match.view);
       snapshot.active.chat = {canSendAfterFinish:false};
       await page.waitForFunction(() => document.querySelector('#chat-input').disabled);
+      assert.ok(await info.locator('#voice-tools').isHidden());
       assert.ok(await postgame.isVisible());
+      assert.deepEqual(errors, []);
     } finally {
       await browser.close();
     }

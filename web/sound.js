@@ -16,6 +16,24 @@ const phrases = {
   finish: [392, 493.88, 587.33, 783.99, 987.77],
 };
 
+// Each pawn has its own register and articulation. The bank is local to the board.
+const voices = {
+  crab:     { pitch:820, type:'square',   length:0.034, gain:'咔嗒嗒！', loss:'嗒…', alarm:'咔、咔嗒！' },
+  whale:    { pitch:145, type:'sine',     length:0.28,  gain:'呜唔～',   loss:'呜…', alarm:'呜——呜！' },
+  gull:     { pitch:995, type:'triangle', length:0.14,  gain:'啾啾！',   loss:'嘎…', alarm:'嘎啊——！' },
+  octopus:  { pitch:255, type:'sine',     length:0.09,  gain:'咕噜噜！', loss:'噗…', alarm:'噗噜噜——！' },
+  turtle:   { pitch:185, type:'triangle', length:0.16,  gain:'呼噜～',   loss:'呼…', alarm:'嘶——呼！' },
+  seahorse: { pitch:580, type:'sine',     length:0.06,  gain:'啵啵！',   loss:'啵…', alarm:'啵、噗啵！' },
+};
+
+export function creatureReaction(species, delta, balance, eventKind) {
+  if (!Object.hasOwn(voices, species) || !delta) return null;
+  // Buying stock or growing a shop is an investment. Distress is for actual losses.
+  if (delta < 0 && balance > 0 && ['buy', 'upgrade', 'buyout', 'supplies'].includes(eventKind)) return null;
+  const mood = delta > 0 ? 'gain' : delta <= -50 || balance === 0 ? 'alarm' : 'loss';
+  return { species, mood, call: voices[species][mood] };
+}
+
 function strike(context, output, start, frequency, duration, level, type, endFrequency = frequency) {
   const source = context.createOscillator();
   const envelope = context.createGain();
@@ -31,8 +49,24 @@ function strike(context, output, start, frequency, duration, level, type, endFre
   source.stop(start + duration + 0.015);
 }
 
-function play(context, output, cue) {
+function play(context, output, cue, reaction) {
   const now = context.currentTime + 0.008;
+  if (cue === 'creature') {
+    const voice = voices[reaction?.species];
+    if (!voice) return;
+    const {pitch, type, length} = voice;
+    const volume = type === 'square' ? 0.084 : 0.23;
+    if (reaction.mood === 'gain') {
+      strike(context, output, now, pitch * 0.78, length, volume, type, pitch * 1.24);
+      strike(context, output, now + length + 0.035, pitch, length * 1.1, volume, type, pitch * 1.45);
+    } else if (reaction.mood === 'alarm') {
+      strike(context, output, now, pitch * 1.4, length, volume, type, pitch * 0.85);
+      strike(context, output, now + length + 0.055, pitch * 1.28, length * 1.85, volume, type, pitch * 0.5);
+    } else if (reaction.mood === 'loss') {
+      strike(context, output, now, pitch, length * 1.25, volume * 0.8, type, pitch * 0.59);
+    }
+    return;
+  }
   if (cue === 'roll' || cue === 'step') {
     // A die has a bright edge over a hollow, downward wooden knock.
     const taps = cue === 'roll' ? [0, 0.048, 0.11, 0.19, 0.29] : [0];
@@ -94,7 +128,7 @@ export function attachSound(button) {
   document.addEventListener('pointerdown', unlock, {capture:true, passive:true});
   document.addEventListener('keydown', unlock, true);
   document.addEventListener('whale-bay:sound', event => {
-    if (enabled && !document.hidden && context?.state === 'running') play(context, output, event.detail?.cue);
+    if (enabled && !document.hidden && context?.state === 'running') play(context, output, event.detail?.cue, event.detail);
   });
   button.addEventListener('click', () => {
     enabled = !enabled;

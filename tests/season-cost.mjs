@@ -13,8 +13,12 @@ import { act, bot, newGame, view } from '../src/engine.mjs';
 import { api, gameId, withIsolatedHost } from './isolated-host.mjs';
 import { readModelTable, requestModelTable } from './model-table.mjs';
 
-// Predict every real seat's action before opening the table. The same simulated
-// player selects the first legal option whether buying now or authorizing it earlier.
+// Spend a remote die when available, restock at a market, and buy eligible shops.
+// The reference game and the host exercise exactly the same player decisions.
+function pickAction(desk) {
+  return desk.actions.find(action => action.id === 'use-compass-2')?.id ?? desk.actions[0].id;
+}
+
 function referenceSeason(initial) {
   let state = initial;
   const moves = [];
@@ -22,7 +26,7 @@ function referenceSeason(initial) {
     assert.ok(moves.length < 400);
     const desk = view(state);
     const seat = state.current;
-    const id = state.players[seat].role === 'bot' ? bot(state) : desk.actions[0].id;
+    const id = state.players[seat].role === 'bot' ? bot(state) : pickAction(desk);
     moves.push([state.round,seat,desk.actions.find(option => option.id === id).label]);
     state = act(state,id).state;
   }
@@ -59,9 +63,9 @@ for (const botCount of configurations) {
         return requestModelTable();
       }
       decisions++;
-      const action = board.view.actions[0].id;
+      const action = pickAction(board.view);
       const reply = {action};
-      if (board.turnPlanSpec && action === 'roll') {
+      if (board.turnPlanSpec && (action === 'roll' || action.startsWith('use-compass-'))) {
         reply.plan = {kind:'buy-empty',tiles:'any',maxPrice:200,keepCash:0};
       }
       return {text:JSON.stringify(reply),usage:{},toolCalls:[]};
@@ -77,7 +81,7 @@ for (const botCount of configurations) {
       if (active.finished) break;
       assert.equal(active.roles[active.view.current],'human');
       assert.ok(++humanSteps < 100);
-      await json(api,{op:'action',id,version:active.version,action:active.view.actions[0].id});
+      await json(api,{op:'action',id,version:active.version,action:pickAction(active.view)});
     }
     const {match} = await json(api+'?id='+id);
     assert.deepEqual(match.moves.map(m => [m.round,m.seat,m.action]),reference.moves);
@@ -89,7 +93,7 @@ for (const botCount of configurations) {
     assert.equal(calls,reads + decisions);
     if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS !== '0') {
       assert.equal(reads,0,'普通决策首笔应已有盘面');
-      assert.ok(plans > 0,'本赛季应有按鲸鲸已给条件完成的开店');
+      assert.ok(forced > 0,'背包用空且无人插话的普通掷骰应自动执行');
     }
     t.diagnostic(JSON.stringify({seats:initial.players.length,rounds:match.view.round,actions:whaleMoves.length,
       modelRequests:calls,firstReads:reads,decisions,plans,forced,inputChars,estimatedInputTokens}));

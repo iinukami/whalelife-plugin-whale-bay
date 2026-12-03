@@ -78,13 +78,17 @@
             </div>
           </div>
           <section id="chat-panel" class="chat-panel" aria-label="桌边聊天">
+            <div id="table-context" class="table-context" hidden>
+              <div class="table-facts"><strong id="info-round"></strong><span id="info-turn"></span></div>
+              <details id="info-seats"><summary id="info-seats-label">同桌店主</summary><ul id="info-roster"></ul></details>
+            </div>
             <div class="chat-head">
               <div class="chat-filters" role="group" aria-label="消息筛选">
                 <button type="button" id="notes-all" data-filter="all" aria-controls="notes" aria-pressed="true">综合</button>
                 <button type="button" id="chat-only" data-filter="chat" aria-controls="notes" aria-pressed="false">桌聊</button>
                 <button type="button" id="activity-only" data-filter="activity" aria-controls="notes" aria-pressed="false">动态</button>
               </div>
-              <button type="button" id="chat-tools" title="打开完整桌聊与语音工具">完整桌聊</button>
+              <button type="button" id="chat-tools" aria-haspopup="dialog" title="展开桌聊、动态与语音工具">对局信息 ↗</button>
             </div>
             <ol id="notes" class="notes" tabindex="0" aria-label="本桌全部消息" aria-live="polite" aria-relevant="additions"></ol>
             <form id="chat-compose" class="chat-form">
@@ -92,6 +96,15 @@
                 aria-label="本桌公开消息" placeholder="和同桌聊两句…" title="回车发送，Shift + 回车换行"></textarea>
               <button type="submit" id="chat-submit" class="primary" disabled>发送</button>
             </form>
+            <div id="voice-tools" class="voice-tools" hidden>
+              <button type="button" id="voice-mic">录音</button>
+              <button type="button" id="voice-upload">选音频</button>
+              <input type="file" id="voice-file" accept="audio/*" hidden>
+              <button type="button" id="voice-cancel" hidden>取消</button>
+              <span id="voice-status" role="status"></span>
+            </div>
+            <small id="voice-unavailable" hidden>启用「视听理解」后可录音或选音频转成桌聊文字。</small>
+            <p id="info-error" class="info-error" role="alert" hidden></p>
           </section>
         </section>
       </aside>

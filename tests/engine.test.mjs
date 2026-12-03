@@ -33,7 +33,7 @@ test('只有受邀的鲸鲸入座，各桌各自保存，公开局面不携带�
   assert.equal(view(first).board.length, 24);
   assert.equal(view(first).soloTarget, null);
   assert.equal(JSON.stringify(view(first)).includes('"seed"'), false);
-  assert.deepEqual(ids(first), ['roll', ...[1,2,3,4,5,6].map(n => 'use-compass-' + n), 'use-wind', 'stock-compass', 'stock-wind']);
+  assert.deepEqual(ids(first), ['roll', ...[1,2,3,4,5,6].map(n => 'use-compass-' + n)]);
   assert.doesNotThrow(() => JSON.stringify(first));
   assert.throws(() => newGame({ inviteWhale: 'yes' }), /开桌人数无效/);
   assert.throws(() => newGame({ botCount: 5 }), /开桌人数无效/);
@@ -234,6 +234,7 @@ test('互助券支付真实店费，竞赛押注只在报名后用新的随机�
 
 test('0.3.1 已有桌可从原行动续玩，旧快照不补造事件，新动作时间轴有界', () => {
   const old = newGame(duel, 50);
+  delete old.rulesVersion;
   delete old.seq;
   delete old.trail;
   old.players[0].position = 1;
@@ -252,23 +253,35 @@ test('0.3.1 已有桌可从原行动续玩，旧快照不补造事件，新动�
   assert.equal(state.trail.length, 16);
 });
 
-test('固定种子的整局：所有角色能完成 18 轮，机器策略只选合法行动，单人有成败', () => {
+test('固定种子的整局：在场店主能走到结算，机器策略只选合法行动，单人有成败', () => {
   const soloOutcomes = new Set();
   for (const seats of [solo, duel, { inviteWhale: true, botCount: 4 }]) {
     for (let seed = 0; seed < 32; seed++) {
       let state = newGame(seats, seed);
-      let rolls = 0;
+      const played = new Set();
       let steps = 0;
       while (state.phase !== 'finished') {
         const action = bot(state);
         assert.ok(ids(state).includes(action));
+        assert.ok(!state.players[state.current].eliminated);
+        if (state.phase === 'roll') {
+          const turn = state.round + '/' + state.current;
+          assert.ok(!played.has(turn));
+          played.add(turn);
+        }
         state = act(state, action).state;
-        if (state.trail.at(-1).move?.roll) rolls++;
         assert.ok(state.players.every(p => p.cash >= 0 && Number.isInteger(p.cash)));
         assert.ok(++steps <= rounds * state.players.length * 3);
       }
-      assert.equal(rolls, rounds * state.players.length);
-      assert.equal(state.round, rounds);
+      for (const [seat, player] of state.players.entries()) {
+        if (player.eliminated) {
+          assert.equal(player.cash, 0);
+          assert.ok(!state.shops.some(shop => shop?.owner === seat));
+        } else {
+          for (let round = 1; round < state.round; round++) assert.ok(played.has(round + '/' + seat));
+        }
+      }
+      assert.ok(state.round === rounds || state.players.filter(p => !p.eliminated).length <= 1);
       if (state.players.length === 1) {
         const won = view(state).rankings[0].worth >= soloTarget;
         soloOutcomes.add(won);
@@ -291,7 +304,7 @@ test('同一业主相邻的店合收一次，公共格隔断；收购向原主�
   assert.deepEqual(tiles[10].chain, [9,10,11]);
   const fee = 2*18 + 38 + 2*22;
   assert.equal(tiles[10].chainRent, fee);
-  assert.equal(tiles[10].buyoutPrice, 225);
+  assert.equal(tiles[10].buyoutPrice, 300);
 
   const insufficient = structuredClone(state);
   insufficient.players[0].cash = 37;
@@ -302,7 +315,7 @@ test('同一业主相邻的店合收一次，公共格隔断；收购向原主�
   assert.match(poor.message,/余款免收/);
   insufficient.players[0].cash = fee + tiles[10].buyoutPrice - 1;
   const afterFee = act(insufficient,'use-compass-2').state;
-  assert.equal(afterFee.players[0].cash,224);
+  assert.equal(afterFee.players[0].cash,299);
   assert.equal(afterFee.current,1);
   assert.throws(()=>act(afterFee,'buyout'),/不可用/);
 
@@ -314,58 +327,211 @@ test('同一业主相邻的店合收一次，公共格隔断；收购向原主�
   assert.deepEqual(act(land,'pass').state.shops,land.shops);
 
   const sold = act(JSON.parse(JSON.stringify(land)),'buyout').state;
-  assert.equal(sold.players[0].cash,1000-fee-225);
-  assert.equal(sold.players[1].cash,startingCash+fee+225);
+  assert.equal(sold.players[0].cash,1000-fee-300);
+  assert.equal(sold.players[1].cash,startingCash+fee+300);
   assert.deepEqual(sold.shops[10],{owner:0,level:2});
   const frame = sold.trail.at(-1), end = view(sold);
   assert.equal(frame.event.kind,'buyout');
-  assert.deepEqual(frame.cashChanges,[{seat:0,delta:-225},{seat:1,delta:225}]);
+  assert.deepEqual(frame.cashChanges,[{seat:0,delta:-300},{seat:1,delta:300}]);
   assert.deepEqual(frame.shop,{id:10,owner:0,level:2});
   assert.deepEqual(frame.shopUpdates.map(plot=>plot.id),[7,9,10,11]);
   assert.deepEqual(frame.shopUpdates.find(plot=>plot.id === 11).chain,[11]);
-  assert.equal(end.board[10].buyoutPrice,225);
+  assert.equal(end.board[10].buyoutPrice,300);
   assert.equal(end.board[9].rent,18);
   assert.equal(end.board[10].chainRent,undefined);
   assert.equal(end.players[0].netWorth, sold.players[0].cash+150);
   assert.equal(end.players[0].netWorth+end.players[1].netWorth,view(land).players.reduce((sum,p)=>sum+p.netWorth,0));
 });
 
-test('背包购买与用骰按回合校验，三骰可重放，旧桌能买新道具，鲸鲸采购时同步掷骰', () => {
+test('落到集市才可买一枚遥控骰，收入先结、买完换席，经过和岔路均不进货', () => {
   const state = newGame(duel, 29);
-  assert.deepEqual(state.players[0].inventory,{compass:1,wind:1});
-  const legacy = structuredClone(state);
-  delete legacy.players[0].inventory;
-  assert.deepEqual(view(legacy).players[0].inventory,{compass:0,wind:0});
-  assert.throws(()=>act(legacy,'use-wind'),/不可用/);
-  legacy.players[0].cash = 15;
-  assert.deepEqual(ids(legacy),['roll']);
-  legacy.players[0].cash = 50;
-  const stocked = act(legacy,'stock-compass').state;
-  assert.equal(stocked.players[0].cash,26);
-  assert.deepEqual(stocked.players[0].inventory,{compass:1,wind:0});
-  assert.equal(stocked.phase,'roll');
-  assert.equal(stocked.current,0);
-  assert.equal(stocked.trail.at(-1).move, undefined);
-  assert.ok(!ids(stocked).some(id=>id.startsWith('stock-')));
-  assert.throws(()=>act(stocked,'stock-wind'),/不可用/);
-  assert.throws(()=>act(stocked,'use-compass-7'),/不可用/);
-  const used = act(stocked,'use-compass-1').state;
-  assert.equal(used.players[0].inventory.compass,0);
-  assert.deepEqual(used.dice,[1]);
-  assert.equal(used.seed,stocked.seed);
-  assert.deepEqual(used.trail.at(-1).move.path,[1]);
-  assert.equal(used.current,1);
-  const whale = act(used,'stock-wind').state;
-  assert.equal(whale.players[1].inventory.wind,2);
-  assert.equal(whale.trail.at(-1).move.roll,true);
-  assert.deepEqual(whale.trail.at(-1).cashSteps[0],{step:0,seat:1,delta:-16});
-  const gust = act(state,'use-wind').state;
-  assert.deepEqual(act(JSON.parse(JSON.stringify(state)),'use-wind').state,gust);
-  assert.equal(gust.dice.length,3);
-  assert.ok(gust.dice.every(die=>die >= 1 && die <= 6));
-  const steps = gust.dice.reduce((sum,n)=>sum+n,0);
-  assert.equal(gust.trail.at(-1).move.path.length + (gust.remaining ?? 0),steps);
-  assert.equal(gust.players[0].inventory.wind,0);
+  assert.deepEqual(state.players.map(player => player.inventory), [{compass:1},{compass:1}]);
+  assert.deepEqual(view(state).items.map(item => [item.id,item.name,item.price]), [['compass','遥控骰',24]]);
+  assert.throws(() => act(state,'stock-compass'), /不可用/);
+  assert.throws(() => act(state,'use-wind'), /不可用/);
+  const landed = act(state,'use-compass-6').state;
+  assert.equal(landed.phase,'market');
+  assert.deepEqual(ids(landed),['stock-compass','pass']);
+  assert.equal(landed.players[0].cash,startingCash+18);
+  assert.equal(landed.players[0].inventory.compass,0);
+  const bought = act(landed,'stock-compass').state;
+  assert.deepEqual(bought.players[0].inventory,{compass:1});
+  assert.equal(bought.players[0].cash,startingCash+18-24);
+  assert.equal(bought.current,1);
+  assert.equal(bought.trail.at(-1).move,undefined);
+  assert.throws(() => act(bought,'stock-compass'), /不可用/);
+  const passed = act(landed,'pass').state;
+  assert.equal(passed.current,1);
+  assert.deepEqual(passed.players[0],landed.players[0]);
+  state.players[0].position = 5;
+  const fork = act(state,'use-compass-2').state;
+  assert.deepEqual(ids(fork), ['street','ferry']);
+  assert.equal(act(fork,'street').state.phase, 'buy');
+  assert.equal(fork.players[0].cash,startingCash);
+  state.players[0].cash = 5;
+  const poor = act(state,'use-compass-1').state;
+  assert.equal(poor.players[0].cash,23);
+  assert.equal(poor.current,1);
+});
+
+test('旧桌回送的旧道具操作只更新行动列表，旧收购价必须确认，回放原样保存', () => {
+  const legacy = newGame(duel, 29);
+  delete legacy.rulesVersion;
+  legacy.players[0].inventory = {wind:1,compass:0};
+  legacy.trail = [{seq:1,seat:0,round:1,move:{from:22,path:[23,0],kind:'roll',roll:true,dice:[1,2,3]}}];
+  legacy.seq = 1;
+  const original = structuredClone(legacy);
+  for (const id of ['use-wind','stock-wind','stock-compass']) {
+    const refreshed = act(legacy,id).state;
+    assert.deepEqual(legacy,original);
+    assert.equal(refreshed.seed,legacy.seed);
+    assert.equal(refreshed.current,0);
+    assert.equal(refreshed.players[0].cash,startingCash);
+    assert.deepEqual(refreshed.players[0].inventory,{compass:0});
+    assert.deepEqual(refreshed.trail[0],legacy.trail[0]);
+    assert.deepEqual(view(refreshed).actions,[{id:'roll',label:'掷骰子',forced:true}]);
+    assert.throws(() => act(refreshed,id),/不可用/);
+  }
+  legacy.phase = 'buyout';
+  legacy.players[0].position = 1;
+  legacy.shops[1] = {owner:1,level:2};
+  const quote = act(legacy,'buyout').state;
+  assert.match(quote.message,/174 贝币/);
+  assert.deepEqual(quote.shops,legacy.shops);
+  assert.equal(quote.players[0].cash,startingCash);
+  assert.equal(act(quote,'buyout').state.players[0].cash,startingCash-174);
+  legacy.players[0].cash = 140;
+  const unaffordable = act(legacy,'buyout').state;
+  assert.deepEqual(ids(unaffordable),['pass']);
+  assert.equal(unaffordable.players[0].cash,140);
+});
+
+test('租金耗尽现金，当步释放全桌各街区的产权和等级，后续轮次跳过出局席', () => {
+  const state = newGame({inviteWhale:true,botCount:1},9);
+  state.current = 1;
+  state.players[1].cash = 10;
+  state.shops[1] = {owner:2,level:1};
+  for (const id of [7,9,10,11,23]) state.shops[id] = {owner:1,level:2};
+  const rented = act(state,'use-compass-1').state;
+  const frame = rented.trail.at(-1);
+  assert.equal(rented.current,2);
+  assert.equal(rented.round,1);
+  assert.equal(rented.players[1].eliminated,true);
+  assert.equal(rented.players[2].cash,startingCash+10);
+  assert.deepEqual(frame.eliminatedSeats,[1]);
+  assert.deepEqual(frame.shopUpdates.map(({id,owner,level}) => [id,owner,level]),
+    [7,9,10,11,23].map(id => [id,null,0]));
+  assert.deepEqual(view(rented).players.map(player => [player.seat,player.eliminated,player.shopCount]),
+    [[0,false,0],[1,true,0],[2,false,1]]);
+  assert.deepEqual(modelView(view(rented)).出局席,[1]);
+  let turn = act(rented,'use-compass-1').state;
+  assert.equal(turn.phase,'upgrade');
+  turn = act(turn,'pass').state;
+  assert.equal(turn.current,0);
+  assert.equal(turn.round,2);
+  turn.players[0].position = 8;
+  turn = act(turn,'use-compass-1').state;
+  assert.equal(turn.phase,'buy');
+  assert.deepEqual(view(turn).board[9].level,0);
+  turn = act(turn,'buy').state;
+  assert.deepEqual(turn.shops[9],{owner:0,level:1});
+  assert.equal(turn.current,2);
+  assert.equal(turn.round,2);
+});
+
+test('只有一个席位存活就提前结算；单人精确花光立即失败；满价收购仍然给原业主全款', () => {
+  const buy = newGame(solo,1);
+  buy.players[0].cash = board[1].price;
+  buy.players[0].position = 1;
+  buy.phase = 'buy';
+  assert.match(view(buy).actions[0].label,/出局/);
+  const failed = act(buy,'buy').state;
+  assert.equal(failed.phase,'finished');
+  assert.equal(failed.round,1);
+  assert.match(failed.message,/未达成/);
+  assert.ok(failed.shops.every(slot => slot === null));
+  assert.equal(view(failed).players[0].netWorth,0);
+  const duelTable = newGame(duel,1);
+  duelTable.phase = 'buyout';
+  duelTable.players[0].position = 1;
+  duelTable.players[0].cash = 2 * (board[1].price + board[1].upgradeCosts[0]);
+  duelTable.shops[1] = {owner:1,level:2};
+  duelTable.shops[2] = {owner:1,level:1};
+  const sale = act(duelTable,'buyout').state;
+  assert.equal(sale.phase,'finished');
+  assert.equal(sale.current,1);
+  assert.equal(sale.players[0].cash,0);
+  assert.equal(sale.players[1].cash,startingCash+174);
+  assert.equal(sale.shops[1],null);
+  assert.deepEqual(sale.shops[2],duelTable.shops[2]);
+  assert.deepEqual(sale.trail.at(-1).shop,{id:1,owner:null,level:0});
+  assert.match(sale.message,/鲸鲸.*提前获胜/);
+  assert.deepEqual(view(sale).rankings.map(row => [row.seat,row.rank]),[[1,1],[0,2]]);
+  assert.deepEqual(ids(sale),[]);
+});
+
+test('集市采购、扩建、船费以及事件每次扣款到零都即时退场，出局后不能再领沿途收益或奖金', () => {
+  const market = newGame(duel,1);
+  market.players[0].cash = 6;
+  const reached = act(market,'use-compass-6').state;
+  assert.equal(reached.players[0].cash,24);
+  const purchased = act(reached,'stock-compass').state;
+  assert.equal(purchased.players[0].eliminated,true);
+  assert.equal(purchased.phase,'finished');
+
+  const shop = newGame(duel,1);
+  shop.phase = 'upgrade';
+  shop.shops[1] = {owner:0,level:1};
+  shop.players[0].position = 1;
+  shop.players[0].cash = board[1].upgradeCosts[0];
+  const upgraded = act(shop,'upgrade').state;
+  assert.equal(upgraded.shops[1],null);
+  assert.equal(upgraded.players[0].eliminated,true);
+
+  const ferry = newGame(duel,seedFor(dice => dice.total >= 10));
+  ferry.players[0].cash = 18;
+  ferry.players[0].position = 6;
+  const choice = act(ferry,'roll').state;
+  assert.deepEqual(ids(choice),['street','ferry']);
+  assert.equal(bot(choice),'street');
+  const broke = act(choice,'ferry').state;
+  assert.equal(broke.phase,'finished');
+  assert.equal(broke.players[0].position,6);
+  assert.equal(broke.players[0].cash,0);
+  assert.equal(broke.trail.at(-1).move,undefined);
+  assert.deepEqual(broke.trail.at(-1).cashSteps,[{step:0,seat:0,delta:-18}]);
+  const event = newGame(duel,9);
+  event.phase = 'event';
+  event.eventId = 'regatta';
+  event.players[0].position = 15;
+  event.players[0].cash = 12;
+  const lost = act(event,'accept').state;
+  assert.equal(lost.phase,'finished');
+  assert.equal(lost.seed,event.seed);
+  assert.equal(lost.players[0].cash,0);
+  assert.deepEqual(lost.trail.at(-1).eliminatedSeats,[0]);
+  assert.ok(!lost.message.includes('奖金'));
+});
+
+test('旧桌迁移及时释放零余额席位，保留存活玩家的待选事件与历史', () => {
+  const state = newGame({inviteWhale:true,botCount:1},19);
+  delete state.rulesVersion;
+  state.phase = 'event';
+  state.eventId = 'radio';
+  state.players[0].position = 3;
+  state.players[1].cash = 0;
+  state.shops[11] = {owner:1,level:3};
+  const migrated = act(state,'collect').state;
+  assert.equal(migrated.phase,'event');
+  assert.equal(migrated.eventId,'radio');
+  assert.equal(migrated.current,0);
+  assert.equal(migrated.players[0].cash,startingCash);
+  assert.equal(migrated.shops[11],null);
+  assert.equal(act(migrated,'collect').state.current,2);
+  const fromRetired = act({...state,current:1},'collect').state;
+  assert.equal(fromRetired.current,2);
+  assert.equal(fromRetired.phase,'roll');
+  assert.equal(fromRetired.eventId,undefined);
 });
 
 test('码头和船费在经过的那一步结算，落店租金独立即刻到账', () => {
@@ -396,11 +562,11 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   const first = view(state);
   first.seed = '私有内容';
   const summary = modelView(first, {seat:1, mode:'turn'});
-  assert.deepEqual(summary.地图[1], ['船票小亭',0,2,20,131]);
-  assert.deepEqual(summary.地图[22], ['潮纹陶社',1,2,50,291]);
+  assert.deepEqual(summary.地图[1], ['船票小亭',0,2,20,174]);
+  assert.deepEqual(summary.地图[22], ['潮纹陶社',1,2,50,388]);
   assert.deepEqual(summary.地图[4], ['海盐冰室',75,14]);
   assert.deepEqual(summary.连铺.街段, [[1,2,32]]);
-  assert.deepEqual(summary.席况[1], [0,700,894,1,1,{'可抵店费':10}]);
+  assert.deepEqual(summary.席况[1], [0,700,894,1,{'可抵店费':10}]);
   assert.deepEqual(summary.本席收入, {经过码头:91, 落在集市:38});
   assert.deepEqual(summary.捷径, {名:'横湾渡船',从:6,到:15,费:18});
   assert.deepEqual(first, {...view(state),seed:'私有内容'});
@@ -428,7 +594,7 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   delete legacy.players[1].inventory;
   delete legacy.board[22].buyoutPrice;
   assert.equal(modelView(legacy).地图[22].at(-1),null);
-  assert.deepEqual(modelView(legacy).席况[1].slice(3,5),[0,0]);
+  assert.deepEqual(modelView(legacy).席况[1][3],0);
   for (const mode of ['postgame','reflection']) {
     const finished = modelView({...first, finished:true, phase:'finished'}, {seat:1,mode});
     assert.equal(finished.地图, undefined);
@@ -445,12 +611,11 @@ test('只给唯一的普通骰或保留现金标明机械动作，背包、购�
   delete state.players[1].inventory;
   assert.deepEqual(view(state).actions,[{id:'roll', label:'掷骰子', forced:true}]);
   state.players[1].cash = 16;
-  assert.deepEqual(ids(state),['roll','stock-wind']);
-  assert.ok(view(state).actions.every(action => !action.forced));
+  assert.deepEqual(view(state).actions,[{id:'roll',label:'掷骰子',forced:true}]);
   state.players[1].position = 1;
   state.phase = 'buy';
   assert.deepEqual(view(state).actions,[{id:'pass', label:'保留现金', forced:true}]);
-  state.players[1].cash = 100;
+  state.players[1].cash = 120;
   assert.ok(view(state).actions.every(action => !action.forced));
   state.phase = 'buyout';
   state.shops[1] = {owner:0,level:1};
@@ -465,7 +630,7 @@ test('只给唯一的普通骰或保留现金标明机械动作，背包、购�
 
 test('鲸鲸自选骰子和开店条件，计划只办理同一回合的下一次普通买入', () => {
   const plan = {kind:'buy-empty', tiles:[2,5], maxPrice:85, keepCash:235};
-  for (const [seed,action,position] of [[1,'roll',5], [0,'use-wind',5], [0,'use-compass-2',2]]) {
+  for (const [seed,action,position] of [[1,'roll',5], [0,'use-compass-2',2]]) {
     const state = newGame(duel,seed);
     state.current = 1;
     const before = view(state);
@@ -518,7 +683,7 @@ test('不猜测鲸鲸的预算、目标或拒买意图，任何不匹配都回�
   }
 });
 
-test('岔路、收购、事件、途中收款及备货后掷骰保留重新决策的机会', () => {
+test('岔路、收购、事件、途中收款及集市保留重新决策的机会', () => {
   const plan = {kind:'buy-empty', tiles:'any', maxPrice:320, keepCash:0};
   const cases = [
     {from:5, action:'use-compass-3', phase:'route'},
@@ -526,7 +691,7 @@ test('岔路、收购、事件、途中收款及备货后掷骰保留重新决�
     {from:0, action:'use-compass-2', owner:1, phase:'upgrade'},
     {from:0, action:'use-compass-3'},
     {from:23, action:'use-compass-3', phase:'buy'},
-    {from:0, action:'stock-wind', phase:'buy'},
+    {from:0, action:'use-compass-6', phase:'market'},
   ];
   for (const {from,action,owner,phase} of cases) {
     const state = newGame(duel,1);
@@ -547,7 +712,7 @@ test('岔路、收购、事件、途中收款及备货后掷骰保留重新决�
 test('同一场四席十八轮逐步对比公开局面与模型摘要，统计鲸鲸实际可跳过的步骤', t => {
   let state = newGame({inviteWhale:true, botCount:2}, 1);
   let turns = 0, rolls = 0, forced = 0, fullChars = 0, summaryChars = 0;
-  let boughtOut = false;
+  let markets = 0;
   while (state.phase !== 'finished') {
     const action = bot(state);
     if (state.current === 1) {
@@ -562,13 +727,13 @@ test('同一场四席十八轮逐步对比公开局面与模型摘要，统计�
       turns++;
       if (actions.length === 1 && actions[0].forced) forced++;
       if (state.phase === 'roll') rolls++;
-      if (action === 'buyout') boughtOut = true;
+      if (state.phase === 'market') markets++;
     }
     state = act(state, action).state;
   }
   assert.equal(rolls,18);
-  assert.equal(boughtOut,true);
-  assert.equal(forced,0);
+  assert.ok(markets > 0);
+  assert.ok(forced > 0);
   assert.ok(summaryChars < fullChars / 4);
   t.diagnostic(`种子 1，共 ${turns} 次鲸鲸行动、${rolls} 次开骰，机械动作 ${forced} 次。局面 JSON 完整 ${fullChars} 字符，摘要连同平台控制字段和席位 ${summaryChars} 字符。`);
 });

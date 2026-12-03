@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, modelView, newGame, view } from '../src/engine.mjs';
-import { rollDice, drawInt } from '../src/forge/rules.mjs';
+import { rollDice } from '../src/forge/rules.mjs';
 
 function whaleAt(position, cash, round = 1) {
   const state = newGame({inviteWhale:true,botCount:1}, 1);
@@ -18,15 +18,12 @@ function whaleAt(position, cash, round = 1) {
 }
 
 function allFaces() {
-  const pairs = new Map(), triples = new Map();
-  for (let seed = 0; seed < 10000 && triples.size < 216; seed++) {
-    const pair = rollDice(seed), third = drawInt(pair.seed, 1, 6).value;
-    pairs.set(pair.dice.join(','), seed);
-    triples.set([...pair.dice,third].join(','), seed);
+  const pairs = new Map();
+  for (let seed = 0; seed < 10000 && pairs.size < 36; seed++) {
+    pairs.set(rollDice(seed).dice.join(','), seed);
   }
   assert.equal(pairs.size,36);
-  assert.equal(triples.size,216);
-  return {pairs,triples};
+  return pairs;
 }
 
 function tallyActual(state, action, seeds) {
@@ -46,21 +43,15 @@ function tallyActual(state, action, seeds) {
   return counts;
 }
 
-test('骰面速查的每一类都与实掷全部36/216种等可能骰面相符', () => {
-  const {pairs,triples} = allFaces();
-  for (const state of [whaleAt(0,320), whaleAt(6,34), whaleAt(23,26), whaleAt(14,20,2), whaleAt(23,0)]) {
+test('骰面速查的每一类都与实掷全部36种等可能骰面相符', () => {
+  const pairs = allFaces();
+  for (const state of [whaleAt(0,320), whaleAt(6,34), whaleAt(23,26), whaleAt(14,20,2), whaleAt(23,1)]) {
     const desk = view(state), preview = modelView(desk).骰面速查;
     assert.deepEqual(preview.普通36,tallyActual(state,'roll',pairs));
-    assert.deepEqual(preview.顺风216,tallyActual(state,'use-wind',triples));
-    for (const [name,action] of [['买定步后36','stock-compass'],['买顺风后36','stock-wind']]) {
-      if (desk.actions.some(choice => choice.id === action)) {
-        assert.match(preview.备货,/入包.*本次掷普通骰/);
-        assert.deepEqual(preview[name] ?? preview.普通36,tallyActual(state,action,pairs));
-      } else assert.equal(preview[name],undefined);
-    }
+    assert.deepEqual(Object.keys(preview), ['列','普通36','遥控1至6']);
     for (let step = 1; step <= 6; step++) {
       const after = act(state,'use-compass-' + step).state;
-      assert.equal(preview.定步1至6[step - 1],after.phase === 'route' ? '岔' + after.lastLanding : after.lastLanding);
+      assert.equal(preview.遥控1至6[step - 1],after.phase === 'route' ? '岔' + after.lastLanding : after.lastLanding);
     }
     assert.deepEqual(preview,modelView(view({...state,seed:3456})).骰面速查,'不读下一次实际骰点');
   }
@@ -68,15 +59,13 @@ test('骰面速查的每一类都与实掷全部36/216种等可能骰面相符',
 
 test('岔口余步与船费精确处理，经过码头的营业款可用于本次判定', () => {
   const beforeFork = modelView(view(whaleAt(5,18))).骰面速查;
-  assert.deepEqual(beforeFork.定步1至6,[6,'岔6','岔6','岔6','岔6','岔6']);
+  assert.deepEqual(beforeFork.遥控1至6,[6,'岔6','岔6','岔6','岔6','岔6']);
   const atFork = modelView(view(whaleAt(6,34))).骰面速查;
   assert.equal(atFork.普通36[7],36);
-  assert.equal(atFork.买定步后36[7],0,'先付24，剩10，船费18付不起');
-  assert.equal(atFork.买顺风后36,undefined,'先付16，余额恰好18，分布同普通骰');
-  const afterPier = modelView(view(whaleAt(23,0))).骰面速查;
+  const afterPier = modelView(view(whaleAt(23,1))).骰面速查;
   assert.equal(afterPier.普通36[8],36);
   assert.equal(afterPier.普通36[7],15,'总点数大于7才在领款后遇到岔路');
-  assert.equal(afterPier.定步1至6[0],0);
+  assert.equal(afterPier.遥控1至6[0],0);
 });
 
 test('速查仅在鲸鲸本席有实际骰子选择时呈现', () => {
@@ -86,12 +75,7 @@ test('速查仅在鲸鲸本席有实际骰子选择时呈现', () => {
   assert.equal(modelView(desk,{seat:0}).骰面速查,undefined);
   assert.equal(modelView(view({...state,current:0})).骰面速查,undefined);
   assert.equal(modelView(view(act(state,'use-compass-2').state)).骰面速查,undefined);
-  state.players[1].inventory = {compass:0,wind:0};
-  state.players[1].cash = 16;
-  const shopOnly = modelView(view(state)).骰面速查;
-  assert.equal(shopOnly.定步1至6,undefined);
-  assert.equal(shopOnly.顺风216,undefined);
-  assert.ok(shopOnly.备货);
-  state.players[1].cash = 0;
+  state.players[1].inventory = {compass:0,wind:1};
+  assert.deepEqual(view(state).actions.map(action => [action.id,action.forced]), [['roll',true]]);
   assert.equal(modelView(view(state)).骰面速查,undefined);
 });

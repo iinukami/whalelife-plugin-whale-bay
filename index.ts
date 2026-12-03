@@ -11,6 +11,7 @@ const title = '鲸湾商街';
 const base = '/plugins/games/' + id + '/';
 const assets = [
   ['table.js', 'text/javascript; charset=utf-8'],
+  ['voice.js', 'text/javascript; charset=utf-8'],
   ['table.css', 'text/css; charset=utf-8'],
   ['sound.js', 'text/javascript; charset=utf-8'],
   ['pawns.js', 'text/javascript; charset=utf-8'],

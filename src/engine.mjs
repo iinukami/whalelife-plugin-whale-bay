@@ -26,8 +26,8 @@ export function newGame({ inviteWhale = false, botCount = inviteWhale ? 0 : 1 } 
   if (inviteWhale) seats.push({ role: 'whale', name: '鲸鲸' });
   for (const name of botNames.slice(0, botCount)) seats.push({ role: 'bot', name });
   return {
-    schema, seed, current: 0, round: 1, phase: 'roll', seq: 0, trail: [],
-    players: seats.map(seat => ({ ...seat, cash: startingCash, position: 0, inventory:{compass:1, wind:1} })),
+    schema, rulesVersion:2, seed, current: 0, round: 1, phase: 'roll', seq: 0, trail: [],
+    players: seats.map(seat => ({ ...seat, cash: startingCash, position: 0, inventory:{compass:1} })),
     shops: board.map(() => null), dice: [], diceSeat: null, lastLanding: null,
     message: seats.length === 1
       ? `单人开店。第 ${rounds} 轮打烊，试着做到 ${soloTarget} 贝币净资产。`
@@ -40,7 +40,7 @@ function shopWorth(tile, level) {
 }
 
 function buyoutPrice(tile, level) {
-  return Math.ceil(shopWorth(tile, level) * 1.5);
+  return shopWorth(tile, level) * 2;
 }
 
 function assets(state, seat) {
@@ -100,17 +100,10 @@ function shopSnapshot(state, tile, includeSingle = false) {
   };
 }
 
-function rollActions(state, player) {
+function rollActions(player) {
   const actions = [{id:'roll', label:'掷骰子'}];
   if (player.inventory?.compass) {
-    for (let n = 1; n <= 6; n++) actions.push({id:'use-compass-' + n, label:`用定步骰走 ${n} 格`});
-  }
-  if (player.inventory?.wind) actions.push({id:'use-wind', label:'用顺风骰 · 掷三颗骰子'});
-  if (player.stockedRound !== state.round) {
-    for (const item of items) {
-      if (player.cash >= item.price)
-        actions.push({id:'stock-' + item.id, label:`买${item.name} · ${item.price} 贝币` + (player.role === 'human' ? '' : '，随后掷骰')});
-    }
+    for (let n = 1; n <= 6; n++) actions.push({id:'use-compass-' + n, label:`用遥控骰走 ${n} 格`});
   }
   if (actions.length === 1) actions[0].forced = true;
   return actions;
@@ -137,9 +130,8 @@ function walkUntilChoice(from, steps, size, route, cash, pierPayment) {
   return { to:walk.to, path:walk.path, remaining:0 };
 }
 
-// Counts of ordered fair-die faces producing each total, starting at 2 and 3.
+// Counts of ordered pairs of fair-die faces, starting at a total of two.
 const pairWays = [1,2,3,4,5,6,5,4,3,2,1];
-const tripleWays = [1,3,6,10,15,21,25,27,27,25,21,15,10,6,3,1];
 const landingKinds = ['可买空铺','买不起空铺','对手铺','自家铺','事件','市集','码头','停岔'];
 
 function dicePreview(desk, player, route, pierPayment) {
@@ -165,22 +157,17 @@ function dicePreview(desk, player, route, pierPayment) {
   }
   const normal = counts(pairWays, 2, player.cash);
   const result = { 列:landingKinds.join('/') + '，末列另计领到码头款的面数', 普通36:normal };
-  if (legal.has('use-wind')) result.顺风216 = counts(tripleWays, 3, player.cash);
   if (legal.has('use-compass-1')) {
-    result.定步1至6 = Array.from({length:6}, (_, i) => {
+    result.遥控1至6 = Array.from({length:6}, (_, i) => {
       const stop = walk(i + 1, player.cash);
       return stop.remaining ? '岔' + stop.to : stop.to;
     });
   }
-  for (const item of desk.items) {
-    if (!legal.has('stock-' + item.id)) continue;
-    result.备货 = '扣价入包，本次掷普通骰。未另列的同普通36。';
-    const stocked = counts(pairWays, 2, player.cash - item.price);
-    if (stocked.some((count, i) => count !== normal[i])) {
-      result[item.id === 'compass' ? '买定步后36' : '买顺风后36'] = stocked;
-    }
-  }
   return result;
+}
+
+function spendWarning(cash, price) {
+  return cash === price ? '（现金将归零并出局）' : '';
 }
 
 function eventOptions(state) {
@@ -188,7 +175,7 @@ function eventOptions(state) {
   const actions = [{ id: 'collect', label: `领取 ${card.payout} 贝币` }];
   if (state.players[state.current].cash >= card.cost) {
     const benefit = card.bonus === 'race' ? `五成机会赢 ${card.amount} 贝币` : `${bonusNames[card.bonus]} ${card.amount}`;
-    actions.push({ id: 'accept', label: `${card.offer} · 付 ${card.cost}，${benefit}` });
+    actions.push({ id: 'accept', label: `${card.offer} · 付 ${card.cost}，${benefit}${spendWarning(state.players[state.current].cash, card.cost)}` });
   }
   return actions;
 }
@@ -196,28 +183,33 @@ function eventOptions(state) {
 function legalActions(state) {
   if (state.phase === 'finished') return [];
   const player = state.players[state.current];
-  if (state.phase === 'roll') return rollActions(state, player);
+  if (state.phase === 'roll') return rollActions(player);
   if (state.phase === 'route') {
     const { route, street, shortcut } = routeOptions(state);
     return [
       { id: 'street', label: `沿街步行 → ${board[street.at(-1)].name} · 免费` },
-      { id: route.id, label: `${route.name} → ${board[shortcut.at(-1)].name} · ${route.fare} 贝币` },
+      { id: route.id, label: `${route.name} → ${board[shortcut.at(-1)].name} · ${route.fare} 贝币${spendWarning(player.cash, route.fare)}` },
     ];
   }
   if (state.phase === 'event') return eventOptions(state);
+  if (state.phase === 'market') {
+    const [item] = items;
+    const stock = player.cash >= item.price ? [{id:'stock-' + item.id, label:`买一枚${item.name} · ${item.price} 贝币${spendWarning(player.cash, item.price)}`}] : [];
+    return [...stock, {id:'pass', label:'离开集市', ...(!stock.length && {forced:true})}];
+  }
   const tile = board[player.position];
   const owned = state.shops[tile.id];
   const actions = [];
   if (state.phase === 'buy' && !owned && tile.kind === 'shop' && player.cash >= tile.price) {
-    actions.push({ id: 'buy', label: `开店 · ${tile.price} 贝币` });
+    actions.push({ id: 'buy', label: `开店 · ${tile.price} 贝币${spendWarning(player.cash, tile.price)}` });
   }
   if (state.phase === 'upgrade' && owned?.owner === state.current && owned.level <= tile.upgradeCosts.length) {
     const price = tile.upgradeCosts[owned.level - 1];
-    if (player.cash >= price) actions.push({ id: 'upgrade', label: `升至 ${owned.level + 1} 级 · ${price} 贝币` });
+    if (player.cash >= price) actions.push({ id: 'upgrade', label: `升至 ${owned.level + 1} 级 · ${price} 贝币${spendWarning(player.cash, price)}` });
   }
   if (state.phase === 'buyout' && owned && owned.owner !== state.current) {
     const price = buyoutPrice(tile, owned.level);
-    if (player.cash >= price) actions.push({id:'buyout', label:`收购${tile.name} · ${price} 贝币`});
+    if (player.cash >= price) actions.push({id:'buyout', label:`收购${tile.name} · ${price} 贝币${spendWarning(player.cash, price)}`});
   }
   actions.push({ id: 'pass', label: '保留现金', ...(!actions.length && { forced: true }) });
   return actions;
@@ -228,7 +220,7 @@ export function view(state) {
   const players = state.players.map((player, seat) => {
     const { shopCount, worth } = assets(state, seat);
     const {stockedRound, inventory, ...visible} = player;
-    return { ...visible, seat, shopCount, netWorth: worth, inventory:{compass:0, wind:0, ...inventory} };
+    return { ...visible, seat, shopCount, netWorth: worth, inventory:{compass:inventory?.compass ?? 0}, eliminated:player.eliminated === true };
   });
   const tiles = board.map(tile => {
     if (tile.kind !== 'shop') return { id: tile.id, kind: tile.kind, name: tile.name };
@@ -242,7 +234,7 @@ export function view(state) {
   const options = state.phase === 'route' ? routeOptions(state) : null;
   return {
     board: tiles, items:items.map(item => ({...item})), players, rankings: rankPlayers(players), current: state.current, round: state.round,
-    rules: `每轮掷两颗骰子，或消耗一枚背包道具代替普通掷骰。每轮掷骰前可买一件道具。奇数轮早潮鱼市开渡船，偶数轮晚风夜市开栈桥。经过岔口还有余步可付费抄近道。空铺可开店，自家店可扩至三级。落到对手地块时，与它沿街相邻且同属一人的店一次合收店租，当场转给业主，现金不足免收余款。公共格隔断连铺。同街四家全属一人时，一级店的单店租金翻倍，再计入合计。付租后可按该店开店及扩建总价的 1.5 倍向上取整收购，款归原主，等级保留。实际经过码头另领 ${basePierIncome} 贝币加每级店铺 ${pierIncomePerLevel} 贝币，到集市另领出摊收入。第 ${rounds} 轮按现金加店铺原价与扩建投入结算。`
+    rules: `开局各有一枚遥控骰。每轮掷两颗骰子，或消耗一枚遥控骰自选走 1 至 6 格。实际落在集市可在领完收入后用 24 贝币买一枚遥控骰。奇数轮早潮鱼市开渡船，偶数轮晚风夜市开栈桥。经过岔口还有余步可付费抄近道。空铺可开店，自家店可扩至三级。落到对手地块时，与它沿街相邻且同属一人的店一次合收店租，当场转给业主，现金不足免收余款。公共格隔断连铺。同街四家全属一人时，一级店的单店租金翻倍，再计入合计。付租后可按踩中这一家店开店及已付扩建总价的 2 倍收购，款归原主，等级保留。实际经过码头另领 ${basePierIncome} 贝币加每级店铺 ${pierIncomePerLevel} 贝币，到集市另领出摊收入。现金扣到零立即出局，名下全部店铺恢复为空地。多人仅剩一位即胜，单人出局即结束。第 ${rounds} 轮按现金加店铺原价与扩建投入结算。`
       + (players.length === 1 ? `单人目标是净资产达到 ${soloTarget} 贝币。` : '多人按净资产排名，同额并列。'),
     rounds, phase: state.phase, finished: state.phase === 'finished', actions: legalActions(state),
     dice: [...state.dice], diceSeat: state.diceSeat, lastLanding: state.lastLanding, message: state.message,
@@ -261,26 +253,31 @@ export function view(state) {
 export function modelView(publicView, { seat = publicView.current, mode = 'turn', recentActionTexts } = {}) {
   const { board: tiles, players, phase, routeChoice } = publicView;
   const settled = publicView.finished || mode === 'postgame' || mode === 'reflection';
+  const legacyTurn = mode === 'turn' && !settled && publicView.items?.some(item => item.id === 'wind');
   const summary = {
-    席况字段:'按席号排列：[所在格,现金,净资产,定步骰数,顺风骰数]，末尾若有对象为未兑现的券。',
+    席况字段:'按席号排列：[所在格,现金,净资产,遥控骰数]，末尾若有对象为未兑现的券。现金扣光即出局，店铺清空。',
   };
   if (publicView.soloTarget) summary.单人净资产目标 = publicView.soloTarget;
   // Put the relatively stable board before positions, balances and the new turn.
   if (!settled) {
-    summary.地图字段 = '下标为格号，沿街递增，末格接0。普通掷两颗六面骰。空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。打烊比净资产，按开店和扩建原价计入。';
+    summary.地图字段 = '下标为格号，沿街递增，末格接0。普通掷两颗六面骰，遥控骰自选1至6格，落集市可花24买一枚。空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。打烊比净资产，按开店和扩建原价计入。';
     summary.地图 = tiles.map(tile => {
       if (tile.kind !== 'shop') return tile.name + ({pier:'（码头）',market:'（集市）',event:'（事件）'}[tile.kind] ?? '');
       if (tile.owner == null) return [tile.name, tile.price, tile.rent];
-      return [tile.name, tile.owner, tile.level, tile.rent, tile.buyoutPrice ?? null];
+      const quote = legacyTurn ? buyoutPrice(board[tile.id], tile.level) : tile.buyoutPrice;
+      return [tile.name, tile.owner, tile.level, tile.rent, quote ?? null];
     });
   }
   summary.phase = phase;
+  if (legacyTurn) summary.旧桌续玩 = '行动栏仍为上次保存的快照。顺风骰和掷骰前补货已退役。点旧收购要约只更新报价，按新价确认才付款。';
   summary.席况 = players.map(player => {
-    const row = [player.position, player.cash, player.netWorth, player.inventory?.compass ?? 0, player.inventory?.wind ?? 0];
+    const row = [player.position, player.cash, player.netWorth, player.inventory?.compass ?? 0];
     const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0);
     if (credits.length) row.push(Object.fromEntries(credits.map(([key, name]) => [name, player[key]])));
     return row;
   });
+  const eliminated = players.filter(player => player.eliminated).map(player => player.seat);
+  if (eliminated.length) summary.出局席 = eliminated;
   if (!Array.isArray(recentActionTexts) || !recentActionTexts.includes(publicView.message)) {
     summary.最近动态 = publicView.message;
   }
@@ -334,15 +331,15 @@ export function turnPlanSpec(publicView, { seat } = {}) {
   if (publicView?.phase !== 'roll' || publicView.current !== seat || player?.role !== 'whale') return null;
   const actions = publicView.actions;
   const min = actions.some(action => action.id === 'use-compass-1') ? 1 : 2;
-  const max = actions.some(action => action.id === 'use-wind') ? 18 : 12;
+  const max = 12;
   const fork = publicView.routes?.find(route => route.open && route.from >= player.position && route.fare <= player.cash);
   const limit = Math.min(player.position + max, fork?.from ?? publicView.board.length - 1);
   const eligibleTiles = publicView.board.slice(player.position + min, limit + 1)
-    .filter(tile => tile.kind === 'shop' && tile.owner === null && tile.price <= player.cash).map(tile => tile.id);
+    .filter(tile => tile.kind === 'shop' && tile.owner === null && tile.price < player.cash).map(tile => tile.id);
   if (!eligibleTiles.length) return null;
   return {
     eligibleTiles,
-    format:'可选 plan 为 {kind:"buy-empty",tiles:[格号] 或 "any",maxPrice:最高开价,keepCash:买后最低现金}。两个金额自己决定，均为非负整数。仅在本次普通骰、定步骰或顺风骰直接落到约定空店并满足全部条件时开店。可省略计划，未匹配时会再问你。',
+    format:'可选 plan 为 {kind:"buy-empty",tiles:[格号] 或 "any",maxPrice:最高开价,keepCash:买后最低现金}。两个金额自己决定，均为非负整数。仅在本次普通骰或遥控骰直接落到约定空店并满足全部条件时开店。可省略计划，未匹配时会再问你。',
   };
 }
 
@@ -352,7 +349,7 @@ export function resolveTurnPlan(before, after, { seat, action, plan } = {}) {
       !Number.isSafeInteger(plan.keepCash) || plan.keepCash < 0) return null;
   if (before?.phase !== 'roll' || after?.phase !== 'buy' || before.current !== seat || after.current !== seat ||
       before.players[seat]?.role !== 'whale' || after.players[seat]?.role !== 'whale' || before.round !== after.round ||
-      after.seq !== before.seq + 1 || !/^(?:roll|use-wind|use-compass-[1-6])$/.test(action) ||
+      after.seq !== before.seq + 1 || !/^(?:roll|use-compass-[1-6])$/.test(action) ||
       !before.actions.some(choice => choice.id === action)) return null;
 
   // The plan covers one ordinary landing. Unexpected offers, income on the
@@ -365,7 +362,7 @@ export function resolveTurnPlan(before, after, { seat, action, plan } = {}) {
       move?.kind !== 'roll' || move.from !== from.position || move.path.at(-1) !== player.position ||
       landing.event || landing.cashSteps?.length || landing.cashChanges?.length || player.cash !== from.cash) return null;
   const diceCount = move.dice?.length;
-  if (action === 'roll' && diceCount !== 2 || action === 'use-wind' && diceCount !== 3 ||
+  if (action === 'roll' && diceCount !== 2 ||
       action.startsWith('use-compass-') && (diceCount !== 1 || action !== 'use-compass-' + move.dice[0])) return null;
   if (after.actions.length !== 2 || !after.actions.some(choice => choice.id === 'buy') ||
       !after.actions.some(choice => choice.id === 'pass')) return null;
@@ -373,15 +370,49 @@ export function resolveTurnPlan(before, after, { seat, action, plan } = {}) {
   const tile = after.board[player.position], quote = before.board[player.position];
   if (tile?.kind !== 'shop' || tile.owner !== null || quote?.kind !== 'shop' || quote.owner !== null ||
       !Number.isSafeInteger(tile.price) || tile.price !== quote.price || tile.price > plan.maxPrice ||
-      player.cash - tile.price < plan.keepCash) return null;
+      player.cash <= tile.price || player.cash - tile.price < plan.keepCash) return null;
   const ids = plan.tiles;
   if (ids !== 'any' && (!Array.isArray(ids) || !ids.includes(tile.id) || ids.length > before.board.length ||
       !ids.every(id => Number.isInteger(id) && before.board[id]?.kind === 'shop' && before.board[id].owner === null))) return null;
   return 'buy';
 }
 
-function finishTurn(state, events) {
-  if (state.current === state.players.length - 1) {
+function eliminateIfBroke(state, seat, events, frame) {
+  const player = state.players[seat];
+  if (player.eliminated || player.cash > 0) return;
+  player.eliminated = true;
+  let released = 0;
+  for (const [id, shop] of state.shops.entries()) {
+    if (shop?.owner !== seat) continue;
+    state.shops[id] = null;
+    released++;
+  }
+  (frame.eliminatedSeats ??= []).push(seat);
+  events.push(`${player.name}现金归零，提前出局。${released ? released + ' 家店铺已恢复为空地。' : ''}`);
+}
+
+function finishIfLast(state, events) {
+  const active = state.players.flatMap((player, seat) => player.eliminated ? [] : [seat]);
+  if (active.length > 1 || (active.length === 1 && state.players.length === 1)) return false;
+  delete state.routeId;
+  delete state.remaining;
+  delete state.eventId;
+  state.phase = 'finished';
+  if (active.length === 1) {
+    state.current = active[0];
+    events.push(`${state.players[state.current].name}成为最后一位店主，提前获胜。`);
+  } else {
+    events.push(state.players.length === 1 ? '单人开店提前结束，未达成开店目标。' : '所有店主均已出局，本桌提前打烊。');
+  }
+  return true;
+}
+
+function finishTurn(state, events, frame) {
+  eliminateIfBroke(state, state.current, events, frame);
+  if (finishIfLast(state, events)) return;
+  let next = (state.current + 1) % state.players.length;
+  while (state.players[next].eliminated) next = (next + 1) % state.players.length;
+  if (next <= state.current) {
     if (state.round === rounds) {
       state.phase = 'finished';
       if (state.players.length === 1) {
@@ -394,7 +425,7 @@ function finishTurn(state, events) {
     }
     state.round++;
   }
-  state.current = (state.current + 1) % state.players.length;
+  state.current = next;
   state.phase = 'roll';
 }
 
@@ -483,6 +514,10 @@ function arrive(state, events, frame) {
     const receipt = `在${tile.name}出摊收入 ${income} 贝币。` + (bonus ? `其中 ${bonus} 为预订摊位的额外收入。` : '');
     events.push(receipt);
     feature(frame, tile, 'market', tile.name + '开市', receipt);
+    if (player.cash >= items[0].price) {
+      state.phase = 'market';
+      events.push(`可花 ${items[0].price} 贝币买一枚${items[0].name}。`);
+    }
   }
   if (tile.kind === 'event') {
     const cards = news.filter(card => card.tile === tile.id && (card.bonus !== 'rentCredit' || state.players.length > 1));
@@ -502,7 +537,7 @@ function arrive(state, events, frame) {
       feature(frame, tile, change < 0 ? 'cost' : 'reward', card.title, receipt);
     }
   }
-  if (state.phase === 'roll') finishTurn(state, events);
+  if (state.phase === 'roll') finishTurn(state, events, frame);
 }
 
 function roll(state, events, frame, actionId) {
@@ -512,18 +547,12 @@ function roll(state, events, frame, actionId) {
   if (fixed) {
     player.inventory.compass--;
     state.dice = [Number(actionId.slice('use-compass-'.length))];
-    prefix = `${player.name}用定步骰走 ${state.dice[0]} 格`;
+    prefix = `${player.name}用遥控骰走 ${state.dice[0]} 格`;
   } else {
     const pair = rollDice(state.seed);
     state.seed = pair.seed;
     state.dice = pair.dice;
-    if (actionId === 'use-wind') {
-      player.inventory.wind--;
-      const extra = drawInt(state.seed, 1, 6);
-      state.seed = extra.seed;
-      state.dice.push(extra.value);
-    }
-    prefix = `${player.name}${actionId === 'use-wind' ? '用顺风骰' : ''}掷出 ${state.dice.join(' + ')}`;
+    prefix = `${player.name}掷出 ${state.dice.join(' + ')}`;
   }
   state.diceSeat = state.current;
   const total = state.dice.reduce((sum, value) => sum + value, 0);
@@ -548,13 +577,18 @@ function followRoute(state, actionId, events, frame) {
   const walking = actionId === 'street';
   const path = walking ? street : shortcut;
   const name = walking ? '沿街步行' : `付 ${route.fare} 贝币走${route.name}`;
+  delete state.routeId;
+  delete state.remaining;
   if (!walking) {
     player.cash -= route.fare;
     cashOnStep(frame, 0, -route.fare);
+    if (player.cash === 0) {
+      events.push(`${player.name}支付${route.name}费用 ${route.fare} 贝币。`);
+      finishTurn(state, events, frame);
+      return;
+    }
   }
   events.push(`${player.name}${name}，抵达${board[path.at(-1)].name}。`);
-  delete state.routeId;
-  delete state.remaining;
   moveAlong(state, path, actionId, events, frame);
   arrive(state, events, frame);
 }
@@ -569,7 +603,10 @@ function resolveEvent(state, actionId, events, frame) {
     receipt = `${player.name}领到 ${card.payout} 贝币。`;
   } else {
     player.cash -= card.cost;
-    if (card.bonus === 'race') {
+    if (player.cash === 0) {
+      kind = 'cost';
+      receipt = `${player.name}${card.offer}，支付 ${card.cost} 贝币后现金归零。`;
+    } else if (card.bonus === 'race') {
       const draw = drawInt(state.seed, 0, 1);
       state.seed = draw.seed;
       if (draw.value === 1) {
@@ -587,31 +624,67 @@ function resolveEvent(state, actionId, events, frame) {
   events.push(card.title + '。' + receipt);
   feature(frame, board[card.tile], kind, card.title, receipt);
   delete state.eventId;
-  finishTurn(state, events);
+  finishTurn(state, events, frame);
 }
 
-export function act(previous, actionId) {
-  checkRules(previous);
-  if (!legalActions(previous).some(option => option.id === actionId)) throw Error('这一步当前不可用，请查看棋盘上的合法行动。');
-  const state = structuredClone(previous);
+// Older desks can still submit an action from the cached public view. Refresh
+// a retired command or a changed purchase quote without charging or rolling.
+function retiredRollAction(state, actionId) {
+  return state.phase === 'roll' && ['use-wind','stock-compass','stock-wind'].includes(actionId);
+}
+
+function migrateDesk(state, actionId, events, frame) {
+  if (state.rulesVersion === 2) return false;
+  state.rulesVersion = 2;
+  for (const [seat, player] of state.players.entries()) {
+    player.inventory = {compass:player.inventory?.compass ?? 0};
+    delete player.stockedRound;
+    eliminateIfBroke(state, seat, events, frame);
+  }
+  if (frame.eliminatedSeats?.length) {
+    if (!finishIfLast(state, events)) {
+      if (state.players[state.current].eliminated) {
+        delete state.eventId;
+        delete state.remaining;
+        delete state.routeId;
+        finishTurn(state, events, frame);
+      } else if (state.phase === 'buyout' && !state.shops[state.players[state.current].position]) {
+        state.phase = 'buy';
+      }
+    }
+    events.push('已按新规则更新出局席位与空地，请查看当前桌况。');
+    return true;
+  }
+  if (retiredRollAction(state, actionId)) {
+    events.push('道具已更新。可在集市购买遥控骰，请重新选择本回合行动。');
+    return true;
+  }
+  if (state.phase === 'buyout' && actionId === 'buyout') {
+    const tile = board[state.players[state.current].position];
+    const price = buyoutPrice(tile, state.shops[tile.id].level);
+    events.push(`收购规则已更新，${tile.name}现价 ${price} 贝币。请按新报价重新选择，本次未扣款。`);
+    return true;
+  }
+  return false;
+}
+
+function takeAction(state, actionId, events, frame) {
   const player = state.players[state.current];
   const tile = board[player.position];
-  const events = [];
-  const frame = { seq: (state.seq ?? 0) + 1, seat: state.current, round: state.round };
   if (state.phase === 'roll') {
-    if (actionId.startsWith('stock-')) {
-      const item = items.find(entry => actionId === 'stock-' + entry.id);
+    roll(state, events, frame, actionId);
+  } else if (state.phase === 'market') {
+    if (actionId === 'stock-compass') {
+      const [item] = items;
       player.cash -= item.price;
-      player.inventory ??= {compass:0, wind:0};
-      player.inventory[item.id] = (player.inventory[item.id] ?? 0) + 1;
-      player.stockedRound = state.round;
-      events.push(`${player.name}用 ${item.price} 贝币买了${item.name}，已放入背包。`);
-      if (player.role === 'human') feature(frame, tile, 'supplies', item.name + '入包', events.at(-1));
-      else {
-        cashOnStep(frame, 0, -item.price);
-        roll(state, events, frame, 'roll');
-      }
-    } else roll(state, events, frame, actionId);
+      player.inventory ??= {compass:0};
+      player.inventory.compass++;
+      events.push(`${player.name}在${tile.name}用 ${item.price} 贝币买了一枚${item.name}。`);
+      feature(frame, tile, 'supplies', item.name + '入包', events.at(-1));
+    } else {
+      events.push(`${player.name}离开了${tile.name}。`);
+    }
+    finishTurn(state, events, frame);
   } else if (state.phase === 'route') {
     followRoute(state, actionId, events, frame);
   } else if (state.phase === 'event') {
@@ -642,12 +715,31 @@ export function act(previous, actionId) {
     } else {
       events.push(`${player.name}保留了现金。`);
     }
-    finishTurn(state, events);
+    finishTurn(state, events, frame);
   }
-  if (actionId === 'buy' || actionId === 'upgrade' || actionId === 'buyout') {
-    frame.shop = { id:tile.id, ...state.shops[tile.id] };
+}
+
+export function act(previous, actionId) {
+  checkRules(previous);
+  const legacyAction = previous.rulesVersion !== 2 && (retiredRollAction(previous, actionId) ||
+    (previous.phase === 'buyout' && actionId === 'buyout'));
+  if (!legacyAction && !legalActions(previous).some(action => action.id === actionId)) {
+    throw Error('这一步当前不可用，请查看棋盘上的合法行动。');
+  }
+  const state = structuredClone(previous);
+  const tile = board[state.players[state.current].position];
+  const events = [];
+  const frame = { seq: (state.seq ?? 0) + 1, seat: state.current, round: state.round };
+  const refreshed = migrateDesk(state, actionId, events, frame);
+  if (!refreshed) takeAction(state, actionId, events, frame);
+  const traded = !refreshed && ['buy','upgrade','buyout'].includes(actionId);
+  if (traded) {
+    const shop = state.shops[tile.id];
+    frame.shop = {id:tile.id, owner:shop?.owner ?? null, level:shop?.level ?? 0};
+  }
+  if (traded || frame.eliminatedSeats?.length) {
     frame.shopUpdates = [];
-    for (const plot of districts.get(tile.group)) {
+    for (const plot of board.filter(plot => plot.kind === 'shop')) {
       const now = shopSnapshot(state, plot, true);
       const before = shopSnapshot(previous, plot, true);
       if (JSON.stringify(now) !== JSON.stringify(before)) frame.shopUpdates.push(now);
@@ -666,12 +758,16 @@ function routeValue(state, path, fare) {
   const tile = board[path.at(-1)];
   const player = state.players[state.current];
   const holdings = assets(state, state.current);
+  if (fare && player.cash <= fare) return -Infinity;
   let value = -fare + (path.includes(0) ? pierIncome(state) : 0);
   if (tile.kind === 'market') return value + baseMarketIncome + holdings.levels * marketIncomePerLevel + (player.marketBonus ?? 0);
   if (tile.kind === 'event') return value + 12;
   if (tile.kind === 'shop') {
     const owned = state.shops[tile.id];
-    if (owned && owned.owner !== state.current) return value - Math.max(0, frontage(state, tile).chainRent - (player.rentCredit ?? 0));
+    if (owned && owned.owner !== state.current) {
+      const afterRent = value - Math.max(0, frontage(state, tile).chainRent - (player.rentCredit ?? 0));
+      return player.cash + afterRent > 0 ? afterRent : -Infinity;
+    }
     if (!owned && player.cash + value >= tile.price) value += Math.min(rounds - state.round, 7) * 4;
     if (owned && owned.level < 3) value += Math.min(rounds - state.round, 5) * 2;
   }
@@ -684,6 +780,9 @@ export function bot(state) {
   if (!options.length) throw Error('棋局已经结束。');
   if (options.length === 1) return options[0].id;
   const player = state.players[state.current];
+  if (state.phase === 'market') {
+    return !player.inventory?.compass && player.cash - items[0].price >= 60 && state.round < rounds ? 'stock-compass' : 'pass';
+  }
   if (state.phase === 'roll') {
     // Prefer a late-game precision move when it reaches a clearly profitable stop.
     if (state.players.length > 1 && state.round >= 8 && player.inventory?.compass) {
@@ -692,7 +791,6 @@ export function bot(state) {
       const best = Math.max(...values);
       if (best >= 55) return 'use-compass-' + (values.indexOf(best) + 1);
     }
-    if (state.players.length > 1 && state.round >= 12 && player.position >= 17 && player.inventory?.wind) return 'use-wind';
     return 'roll';
   }
   if (state.phase === 'route') {
@@ -718,7 +816,7 @@ export function bot(state) {
   if (!owned) {
     const completesStreet = districts.get(tile.group).every(other =>
       other.id === tile.id || state.shops[other.id]?.owner === state.current);
-    return botShouldBuy(player.cash, tile.price, reserve, completesStreet) ? 'buy' : 'pass';
+    return player.cash > tile.price && botShouldBuy(player.cash, tile.price, reserve, completesStreet) ? 'buy' : 'pass';
   }
   return player.cash - tile.upgradeCosts[owned.level - 1] >= reserve ? 'upgrade' : 'pass';
 }

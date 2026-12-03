@@ -2,8 +2,9 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { renderBoard, renderPlayers, renderRanking } from './board.js';
+import { playbackFrame, renderBoard, renderPlayers, renderRanking } from './board.js';
 import { attachSound } from './sound.js';
+import { attachVoice } from './voice.js';
 import { mountPawnPicker, pawnIcon } from './pawns.js';
 
 const gameId = document.documentElement.dataset.game;
@@ -23,6 +24,9 @@ const details = byId('tile-details');
 const notes = byId('notes');
 const chatInput = byId('chat-input');
 const chatSubmit = byId('chat-submit');
+const chatPanel = byId('chat-panel');
+const chatTools = byId('chat-tools');
+const setVoiceTable = attachVoice(chatInput);
 const pawnPickerRoot = byId('pawn-picker');
 const pawnPicker = mountPawnPicker(pawnPickerRoot, { match:null });
 let state;
@@ -43,6 +47,7 @@ let processedEvents = 0;
 let followNotes = true;
 let notesWidth = 0;
 let notesHeight = 0;
+let lastReadTop = 0;
 let chatAttempt;
 let lastMatchId;
 let movingMatchId = null;
@@ -71,6 +76,10 @@ function button(label, className, handler) {
 function notice(message) {
   textIfChanged(byId('notice'), message);
   byId('notice').hidden = !message;
+  if (dialogKind === 'information') {
+    textIfChanged(byId('info-error'), message);
+    byId('info-error').hidden = !message;
+  }
 }
 
 function textIfChanged(node, value) {
@@ -204,12 +213,20 @@ function updateSetup() {
   start.disabled = busy || !info || Boolean(state.busy || blocked || (state.active && !fullySettled(state.active)));
 }
 
+function hasRetiredDice(match) {
+  return !match.finished && match.view.items?.some(item => item.id === 'wind');
+}
+
 function drawMap(match, isPreview) {
   const key = [match.id, match.version, match.view.seq, match.view.lastEvent?.seq].join('/');
   if (key === boardKey) return;
   // Historical 0.3.1 states have the same plots and no route metadata.
-  const display = !match.view.routes && preview?.routes
-    ? { ...match, view: { ...match.view, routes: preview.routes } } : match;
+  const view = { ...match.view, routes:match.view.routes ?? preview?.routes };
+  if (hasRetiredDice(match)) {
+    // The cached table predates the new purchase price. The engine supplies a fresh quote on action.
+    view.board = view.board.map(tile => tile.buyoutPrice ? { ...tile, buyoutPrice:null } : tile);
+  }
+  const display = { ...match, view };
   renderBoard({ match: display, board: gameBoard, details, preview: isPreview, live: !isPreview && !separateWindow && !resumeQuietly });
   boardKey = key;
 }
@@ -224,10 +241,6 @@ function showSetup() {
   updateSetup();
 }
 
-function isBagAction(id) {
-  return id.startsWith('stock-') || id.startsWith('use-');
-}
-
 function playChoice(id, fromBag = false) {
   const match = ownMatch();
   if (!match || match.finished || busy || state.busy || resumeQuietly || movingMatchId === match.id ||
@@ -238,41 +251,38 @@ function playChoice(id, fromBag = false) {
 
 function renderBag() {
   const match = ownMatch();
-  if (!match || match.finished) { dialog.close(); return; }
+  if (!match) { dialog.close(); return; }
   const {view} = match;
-  const me = view.players.find(player => player.role === 'human');
-  if (!me) { dialog.close(); return; }
   const moving = movingMatchId === match.id;
-  const canAct = view.current === me.seat && !busy && !state.busy && !resumeQuietly && !moving;
-  const key = JSON.stringify([match.id, match.version, canAct, moving]);
-  if (key === bagKey) return;
-  bagKey = key;
   if (moving) {
-    dialogBody.replaceChildren(element('p', '正在走棋，收支结清后显示背包。', 'bag-balance'));
+    if (bagKey !== 'moving') dialogBody.replaceChildren(element('p', '正在走棋，收支结清后显示背包。', 'bag-balance'));
+    bagKey = 'moving';
     return;
   }
+  const me = view.players.find(player => player.role === 'human');
+  if (!me || me.eliminated || match.finished) { dialog.close(); return; }
+  const canAct = view.current === me.seat && !busy && !state.busy && !resumeQuietly;
+  const key = JSON.stringify([match.id, match.version, canAct]);
+  if (key === bagKey) return;
+  bagKey = key;
   const stock = element('div', null, 'bag-stock');
-  dialogBody.replaceChildren(element('p', '余额 ' + me.cash + ' 贝币 · 掷骰前可买一件道具', 'bag-balance'), stock);
-  for (const item of view.items || []) {
+  const item = view.items?.find(entry => entry.id === 'compass');
+  dialogBody.replaceChildren(element('p', '余额 ' + me.cash + ' 贝币' +
+    (item ? ' · 停在集市可花 ' + item.price + ' 贝币补一枚' : ''), 'bag-balance'), stock);
+  if (item) {
     const row = element('section', null, 'bag-item');
     row.dataset.item = item.id;
-    const heading = element('h3', item.name);
+    const heading = element('h3', '遥控骰');
     heading.append(element('small', '持有 ' + (me.inventory?.[item.id] ?? 0)));
     const controls = element('div', null, 'bag-actions');
-    const add = button('买入 · ' + item.price + ' 贝币', 'secondary', () => playChoice('stock-' + item.id, true));
-    add.dataset.action = 'stock-' + item.id;
-    add.disabled = !canAct || !view.actions.some(choice => choice.id === add.dataset.action);
-    controls.append(add);
-    const uses = view.actions.filter(choice => choice.id === 'use-' + item.id || choice.id.startsWith('use-' + item.id + '-'));
-    const choices = item.id === 'compass' ? element('select') : null;
-    if (choices) {
-      choices.setAttribute('aria-label', item.name + '步数');
-      for (const choice of uses) choices.add(new Option(choice.id.split('-').at(-1) + ' 格', choice.id));
-      if (!uses.length) choices.add(new Option('选择步数', ''));
-      choices.disabled = !canAct || !uses.length;
-      controls.append(choices);
-    }
-    const use = button('使用并走棋', 'primary', () => playChoice(choices?.value || uses[0]?.id, true));
+    const uses = view.actions.filter(choice => choice.id.startsWith('use-compass-'));
+    const choices = element('select');
+    choices.setAttribute('aria-label', '遥控骰步数');
+    for (const choice of uses) choices.add(new Option(choice.id.split('-').at(-1) + ' 格', choice.id));
+    if (!uses.length) choices.add(new Option('选择步数', ''));
+    choices.disabled = !canAct || !uses.length;
+    controls.append(choices);
+    const use = button('使用并走棋', 'primary', () => playChoice(choices.value, true));
     use.disabled = !canAct || !uses.length;
     controls.append(use);
     row.append(heading, element('p', item.description), controls);
@@ -285,7 +295,6 @@ function renderActions(match) {
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
   const available = mine && !match.finished && !busy && !state.busy && !resumeQuietly && movingMatchId !== match.id;
   rollPrompt.hidden = !available || !view.actions.some(choice => choice.id === 'roll');
-  bagButton.hidden = !view.items?.length || match.finished;
   bagButton.disabled = movingMatchId === match.id || busy || resumeQuietly;
   if (movingMatchId === match.id) {
     if (actionKey !== 'moving') {
@@ -295,6 +304,7 @@ function renderActions(match) {
     }
     return;
   }
+  bagButton.hidden = !view.items?.length || match.finished || view.players.some(player => player.role === 'human' && player.eliminated);
   const key = JSON.stringify([match.id, match.version, match.finished, match.reflectionStatus, mine, busy, resumeQuietly, state.busy, state.error]);
   if (key === actionKey) return;
   actionKey = key;
@@ -302,8 +312,10 @@ function renderActions(match) {
   actions.replaceChildren();
   if (mine && !match.finished) {
     for (const [i, choice] of view.actions.entries()) {
-      if (choice.id === 'roll' || isBagAction(choice.id)) continue;
-      const control = button(choice.label, i ? 'secondary' : 'primary', () =>
+      if (choice.id === 'roll' || choice.id.startsWith('use-') ||
+          (choice.id.startsWith('stock-') && view.phase !== 'market')) continue;
+      const label = choice.id === 'buyout' && hasRetiredDice(match) ? '查看新收购价' : choice.label;
+      const control = button(label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
       control.dataset.action = choice.id;
       control.disabled = busy || state.busy || resumeQuietly;
@@ -357,13 +369,17 @@ function presentTurn(match) {
     return;
   }
   const { view } = match, current = view.players[view.current];
-  textIfChanged(byId('map-mode'), match.finished ? '已打烊' : '营业中');
+  const spectating = view.players.some(player => player.role === 'human' && player.eliminated);
+  textIfChanged(byId('map-mode'), match.finished ? '已打烊' : spectating ? '已出局 · 观战中' : '营业中');
   textIfChanged(byId('turn-round'), '第 ' + view.round + ' / ' + view.rounds + ' 轮' + (view.phase === 'event' ? '　·　港湾事件' : ''));
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
-  const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', event:view.lastEvent?.title || '街头抉择' };
+  const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', market:'补一枚遥控骰吗？', event:view.lastEvent?.title || '街头抉择' };
   textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
   let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
-  if (match.finished && view.players.length > 1) {
+  if (view.phase === 'buyout' && hasRetiredDice(match)) {
+    summary = '这桌保存的是旧报价。店租已结清，查看新报价后可决定是否收购。';
+  }
+  if (match.finished && view.players.length > 1 && view.players.filter(player => !player.eliminated).length > 1) {
     const winners = view.rankings.filter(entry => entry.rank === 1).map(entry => view.players[entry.seat].name);
     if (winners.length) summary = winners.join('、') + (winners.length > 1 ? '并列第一' : '获得第一名') +
       '，净资产 ' + view.rankings[0].worth + ' 贝币。';
@@ -396,6 +412,7 @@ gameBoard.addEventListener('whale-bay:motion', event => {
   } else revealNotes(Infinity);
   presentTurn(match);
   if (dialog.open && dialogKind === 'bag') renderBag();
+  if (dialog.open && dialogKind === 'information') updateInformation(match);
 });
 
 gameBoard.addEventListener('whale-bay:step', event => {
@@ -408,11 +425,13 @@ gameBoard.addEventListener('whale-bay:step', event => {
     revealNotes(phase === 'event' || (phase === 'land' && !hasEvent) ? seq : seq - 1);
   }
   presentTurn(match);
+  if (dialog.open && dialogKind === 'information') updateInformation(match);
 });
 
 function render() {
   const match = ownMatch();
   if (match?.id !== lastMatchId) {
+    setVoiceTable(null);
     if (dialog.open) dialog.close();
     lastMatchId = match?.id;
     movingMatchId = null;
@@ -425,6 +444,7 @@ function render() {
   else showSetup();
   if (dialog.open && dialogKind === 'setup') updateSetup();
   if (dialog.open && dialogKind === 'bag') renderBag();
+  if (dialog.open && dialogKind === 'information' && match) updateInformation(match);
 }
 
 async function refresh() {
@@ -476,6 +496,46 @@ function openStandard(title, path) {
   dialogBody.append(frame);
 }
 
+function updateInformation(match) {
+  const {view} = match;
+  const frame = playbackFrame(gameBoard, match.id);
+  const current = frame?.current ?? view.current;
+  textIfChanged(byId('info-round'), '第 ' + (frame?.round ?? view.round) + ' / ' + view.rounds + ' 轮');
+  textIfChanged(byId('info-turn'), !frame && match.finished ? '已结算' : view.players[current].name + '的回合');
+  textIfChanged(byId('info-seats-label'), '同桌店主 · ' + view.players.length + ' 位');
+  const roster = byId('info-roster');
+  view.players.forEach((player, seat) => {
+    let line = roster.children[seat];
+    if (!line) {
+      line = element('li');
+      line.append(element('strong'), element('span'), element('small'));
+      roster.append(line);
+    }
+    const visible = frame?.players[seat] ?? player;
+    textIfChanged(line.children[0], player.name);
+    textIfChanged(line.children[1], visible.cash + ' 贝币 · ' + visible.shopCount + ' 铺');
+    textIfChanged(line.children[2], visible.eliminated ? '已出局' : view.board[visible.position]?.name || '');
+  });
+  const available = canChat(match);
+  setVoiceTable(available && state.hearing ? match.id : null);
+  byId('voice-unavailable').hidden = !available || Boolean(state.hearing);
+}
+
+function openInformation() {
+  const match = ownMatch();
+  if (!match) return;
+  lastReadTop = notes.scrollTop;
+  dialogKind = 'information';
+  dialog.classList.add('information-dialog');
+  showDialog('对局信息');
+  dialogBody.append(chatPanel);
+  chatTools.hidden = true;
+  byId('table-context').hidden = false;
+  notice(byId('notice').textContent);
+  updateInformation(match);
+  notes.scrollTop = followNotes ? notes.scrollHeight : lastReadTop;
+}
+
 function showHistory() {
   dialogKind = 'history';
   showDialog('对局记录');
@@ -494,6 +554,7 @@ function resetNotes(filter) {
   processedEvents = 0;
   pendingNotes.clear();
   followNotes = true;
+  lastReadTop = 0;
   notes.replaceChildren();
   const labels = { all:'本桌全部消息', chat:'桌聊消息', activity:'对局动态' };
   notes.setAttribute('aria-label', labels[filter]);
@@ -547,13 +608,15 @@ function canChat(match) {
 }
 
 function updateChatSubmit() {
-  chatSubmit.disabled = !canChat(ownMatch()) || busy || !chatInput.value.trim();
+  chatSubmit.disabled = !canChat(ownMatch()) || busy || !chatInput.value.trim() || chatInput.value.length > chatInput.maxLength;
 }
 
 function rememberNotePosition() {
   // A resize can also fire scroll before ResizeObserver runs. Use the last known size
   // so that a narrower or shorter reading area does not look like a manual scroll.
   if (notes.clientWidth === notesWidth && notes.clientHeight === notesHeight) {
+    if (!notesHeight) return;
+    lastReadTop = notes.scrollTop;
     followNotes = notes.scrollHeight - notes.scrollTop - notes.clientHeight <= 2;
   }
 }
@@ -569,7 +632,6 @@ function updateNotes(match) {
   chatInput.disabled = !canChat(match);
   chatInput.placeholder = chatInput.disabled ? '这桌已结算，可回看消息' : '和同桌聊两句…';
   updateChatSubmit();
-  textIfChanged(byId('chat-tools'), state.hearing && !match.finished ? '语音工具' : '完整桌聊');
   if (processedEvents === match.events.length && notes.childElementCount) return;
   // Events are append-only. Append new rows so reading earlier messages never loses its place.
   if (processedEvents) rememberNotePosition();
@@ -604,7 +666,7 @@ function updateNotes(match) {
 async function sendChat(e) {
   e.preventDefault();
   const match = ownMatch(), text = chatInput.value.trim();
-  if (!text || busy || !canChat(match)) return;
+  if (!text || busy || !canChat(match) || chatInput.value.length > chatInput.maxLength) return;
   if (chatAttempt?.text !== text) {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     chatAttempt = { text, requestId:Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('') };
@@ -622,6 +684,17 @@ async function sendChat(e) {
 
 byId('close-dialog').addEventListener('click', () => dialog.close());
 dialog.addEventListener('close', () => {
+  if (dialogBody.contains(chatPanel)) {
+    setVoiceTable(null);
+    for (const id of ['table-context', 'voice-unavailable', 'info-error']) byId(id).hidden = true;
+    byId('info-seats').open = false;
+    byId('info-roster').replaceChildren();
+    chatTools.hidden = false;
+    playing.append(chatPanel);
+    dialog.classList.remove('information-dialog');
+    notes.scrollTop = followNotes ? notes.scrollHeight : lastReadTop;
+    if (!playing.hidden) chatTools.focus({preventScroll:true});
+  }
   if (dialogBody.contains(pawnPickerRoot) && !byId('start-form').contains(pawnPickerRoot)) {
     byId('pawn-setup').append(pawnPickerRoot);
     pawnPicker.setMatch(null);
@@ -634,7 +707,9 @@ dialog.addEventListener('close', () => {
 byId('rules-button').addEventListener('click', () => {
   dialogKind = 'rules';
   showDialog('玩法');
-  dialogBody.append(element('p', ownMatch()?.view.rules || preview?.rules || '正在读取游戏规则…'));
+  const match = ownMatch();
+  const rules = match?.finished ? match.view.rules : preview?.rules ?? match?.view.rules;
+  dialogBody.append(element('p', rules || '正在读取游戏规则…'));
 });
 byId('roll-dice').addEventListener('click', () => playChoice('roll'));
 bagButton.addEventListener('click', () => {
@@ -656,7 +731,7 @@ byId('change-pawns').addEventListener('click', () => {
 for (const control of document.querySelectorAll('.chat-filters [data-filter]')) {
   control.addEventListener('click', () => showNotes(control.dataset.filter));
 }
-byId('chat-tools').addEventListener('click', () => openStandard('完整桌聊与语音工具', './standard#chat-form'));
+chatTools.addEventListener('click', openInformation);
 byId('chat-compose').addEventListener('submit', sendChat);
 chatInput.addEventListener('input', updateChatSubmit);
 chatInput.addEventListener('keydown', event => {

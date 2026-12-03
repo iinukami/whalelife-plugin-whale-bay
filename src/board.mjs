@@ -45,8 +45,7 @@ export const pierIncomePerLevel = 8;
 export const baseMarketIncome = 18;
 export const marketIncomePerLevel = 10;
 export const items = [
-  { id:'compass', name:'定步骰', price:24, description:'用掉一枚，自选走 1 至 6 格。' },
-  { id:'wind', name:'顺风骰', price:16, description:'用掉一枚，本回合掷三颗骰子。' },
+  { id:'compass', name:'遥控骰', price:24, description:'用掉一枚，自选走 1 至 6 格。' },
 ];
 
 // A shortcut consumes one die step. Only physically passing the pier pays its income.
