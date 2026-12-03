@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 import { act, bot, newGame, view } from '../src/engine.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
@@ -247,11 +248,8 @@ test('棋盘旁的桌聊可直接收发，保留草稿、阅读位置及重试�
     const original = '这轮我想去渡口。';
     const reply = '好，我在岸边等你。';
     app.llm.chat = async request => {
-      const last = request.messages.at(-1);
-      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
-        {id:randomUUID(), name:'games_table_now', arguments:'{}'},
-      ]};
-      const { result } = JSON.parse(last.content);
+      const result = readModelTable(request.messages);
+      if (!result) return requestModelTable();
       const message = result.events.findLast(event => event.kind === 'chat' && event.seat === 0);
       return {text:JSON.stringify({say:message.text === original ? reply : '看来能赶上下一班。'}), toolCalls:[], usage:{}};
     };

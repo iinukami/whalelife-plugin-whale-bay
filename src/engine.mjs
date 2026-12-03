@@ -198,35 +198,42 @@ export function view(state) {
 
 // Tables supplies actor, round, legal actions, rankings, seat names and recent
 // public messages separately. Never pass the replay or any engine state here.
-export function modelView(publicView, { seat = publicView.current, mode = 'turn' } = {}) {
+export function modelView(publicView, { seat = publicView.current, mode = 'turn', recentActionTexts } = {}) {
   const { board: tiles, players, phase, routeChoice } = publicView;
+  const settled = publicView.finished || mode === 'postgame' || mode === 'reflection';
   const summary = {
-    phase, 席况字段:'按席号排列：[所在格,现金,净资产,定步骰数,顺风骰数]，末尾若有对象为未兑现的券。',
-    席况:players.map(player => {
-      const row = [player.position, player.cash, player.netWorth, player.inventory?.compass ?? 0, player.inventory?.wind ?? 0];
-      const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0);
-      if (credits.length) row.push(Object.fromEntries(credits.map(([key, name]) => [name, player[key]])));
-      return row;
-    }),
-    最近动态:publicView.message,
+    席况字段:'按席号排列：[所在格,现金,净资产,定步骰数,顺风骰数]，末尾若有对象为未兑现的券。',
   };
   if (publicView.soloTarget) summary.单人净资产目标 = publicView.soloTarget;
+  // Put the relatively stable board before positions, balances and the new turn.
+  if (!settled) {
+    summary.地图字段 = '下标为格号，沿街递增，末格接0。普通掷两颗六面骰。空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。打烊比净资产，按开店和扩建原价计入。';
+    summary.地图 = tiles.map(tile => {
+      if (tile.kind !== 'shop') return tile.name + ({pier:'（码头）',market:'（集市）',event:'（事件）'}[tile.kind] ?? '');
+      if (tile.owner == null) return [tile.name, tile.price, tile.rent];
+      return [tile.name, tile.owner, tile.level, tile.rent, tile.buyoutPrice ?? null];
+    });
+  }
+  summary.phase = phase;
+  summary.席况 = players.map(player => {
+    const row = [player.position, player.cash, player.netWorth, player.inventory?.compass ?? 0, player.inventory?.wind ?? 0];
+    const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0);
+    if (credits.length) row.push(Object.fromEntries(credits.map(([key, name]) => [name, player[key]])));
+    return row;
+  });
+  if (!Array.isArray(recentActionTexts) || !recentActionTexts.includes(publicView.message)) {
+    summary.最近动态 = publicView.message;
+  }
   const chains = tiles.filter(tile => tile.chain?.length > 1 && tile.id === tile.chain[0])
     .map(tile => [tile.id, tile.chain.at(-1), tile.chainRent]);
   if (chains.length) summary.连铺 = { 字段:'[起格,末格,落在段内任一店应付的整段租金]', 街段:chains };
 
-  if (publicView.finished || mode === 'postgame' || mode === 'reflection') {
+  if (settled) {
     summary.最终持铺 = tiles.filter(tile => tile.owner != null)
       .map(tile => ({ 格:tile.id, 店:tile.name, 席:tile.owner, 级:tile.level }));
     return summary;
   }
 
-  summary.地图字段 = '下标为格号，沿街递增，末格接0。普通掷两颗六面骰。空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。打烊比净资产，按开店和扩建原价计入。';
-  summary.地图 = tiles.map(tile => {
-    if (tile.kind !== 'shop') return tile.name + ({pier:'（码头）',market:'（集市）',event:'（事件）'}[tile.kind] ?? '');
-    if (tile.owner == null) return [tile.name, tile.price, tile.rent];
-    return [tile.name, tile.owner, tile.level, tile.rent, tile.buyoutPrice ?? null];
-  });
   const player = players[seat];
   if (player) {
     const levels = tiles.reduce((total, tile) => total + (tile.owner === seat ? tile.level : 0), 0);
@@ -254,6 +261,59 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
     }
   }
   return summary;
+}
+
+// Show the option only when an affordable empty shop can be reached directly.
+// This uses public movement ranges, never the next throw or the random seed.
+export function turnPlanSpec(publicView, { seat } = {}) {
+  const player = publicView?.players?.[seat];
+  if (publicView?.phase !== 'roll' || publicView.current !== seat || player?.role !== 'whale') return null;
+  const actions = publicView.actions;
+  const min = actions.some(action => action.id === 'use-compass-1') ? 1 : 2;
+  const max = actions.some(action => action.id === 'use-wind') ? 18 : 12;
+  const fork = publicView.routes?.find(route => route.open && route.from >= player.position && route.fare <= player.cash);
+  const limit = Math.min(player.position + max, fork?.from ?? publicView.board.length - 1);
+  const eligibleTiles = publicView.board.slice(player.position + min, limit + 1)
+    .filter(tile => tile.kind === 'shop' && tile.owner === null && tile.price <= player.cash).map(tile => tile.id);
+  if (!eligibleTiles.length) return null;
+  return {
+    eligibleTiles,
+    format:'可选 plan 为 {kind:"buy-empty",tiles:[格号] 或 "any",maxPrice:最高开价,keepCash:买后最低现金}。两个金额自己决定，均为非负整数。仅在本次普通骰、定步骰或顺风骰直接落到约定空店并满足全部条件时开店。可省略计划，未匹配时会再问你。',
+  };
+}
+
+export function resolveTurnPlan(before, after, { seat, action, plan } = {}) {
+  if (!plan || plan.kind !== 'buy-empty' || Object.keys(plan).length !== 4 ||
+      !Number.isSafeInteger(plan.maxPrice) || plan.maxPrice < 0 ||
+      !Number.isSafeInteger(plan.keepCash) || plan.keepCash < 0) return null;
+  if (before?.phase !== 'roll' || after?.phase !== 'buy' || before.current !== seat || after.current !== seat ||
+      before.players[seat]?.role !== 'whale' || after.players[seat]?.role !== 'whale' || before.round !== after.round ||
+      after.seq !== before.seq + 1 || !/^(?:roll|use-wind|use-compass-[1-6])$/.test(action) ||
+      !before.actions.some(choice => choice.id === action)) return null;
+
+  // The plan covers one ordinary landing. Unexpected offers, income on the
+  // way, or a change in the quoted terms always need a fresh decision.
+  const player = after.players[seat];
+  const from = before.players[seat];
+  const landing = after.trail?.at(-1);
+  const move = landing?.move;
+  if (landing?.seq !== after.seq || landing.seat !== seat || landing.round !== before.round ||
+      move?.kind !== 'roll' || move.from !== from.position || move.path.at(-1) !== player.position ||
+      landing.event || landing.cashSteps?.length || landing.cashChanges?.length || player.cash !== from.cash) return null;
+  const diceCount = move.dice?.length;
+  if (action === 'roll' && diceCount !== 2 || action === 'use-wind' && diceCount !== 3 ||
+      action.startsWith('use-compass-') && (diceCount !== 1 || action !== 'use-compass-' + move.dice[0])) return null;
+  if (after.actions.length !== 2 || !after.actions.some(choice => choice.id === 'buy') ||
+      !after.actions.some(choice => choice.id === 'pass')) return null;
+
+  const tile = after.board[player.position], quote = before.board[player.position];
+  if (tile?.kind !== 'shop' || tile.owner !== null || quote?.kind !== 'shop' || quote.owner !== null ||
+      !Number.isSafeInteger(tile.price) || tile.price !== quote.price || tile.price > plan.maxPrice ||
+      player.cash - tile.price < plan.keepCash) return null;
+  const ids = plan.tiles;
+  if (ids !== 'any' && (!Array.isArray(ids) || !ids.includes(tile.id) || ids.length > before.board.length ||
+      !ids.every(id => Number.isInteger(id) && before.board[id]?.kind === 'shop' && before.board[id].owner === null))) return null;
+  return 'buy';
 }
 
 function finishTurn(state, events) {

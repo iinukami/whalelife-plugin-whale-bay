@@ -1,0 +1,299 @@
+/*! Copyright (c) 2026 iinukami and contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+ */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { act, newGame, view } from '../src/engine.mjs';
+import { api, gameId, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
+
+const outside = '日常会话夹具：蓝色线轴放在最左边。';
+const atTable = '本桌消息夹具：我们在码头街逛逛。';
+const interruption = '改主意了，这家面包房请留给我。';
+const plan = {kind:'buy-empty', tiles:'any', maxPrice:90, keepCash:200};
+const reply = value => ({text:JSON.stringify(value), toolCalls:[], usage:{}});
+
+async function putAtWhaleTurn({root, app}, sessionId, scenario) {
+  // Seed 1 reaches the bakery (85), seed 2 reaches a choice of routes.
+  let state = newGame({inviteWhale:true, botCount:0}, scenario === 'junction' ? 2 : 1);
+  state.current = 1;
+  if (scenario === 'rival') state.shops[5] = {owner:0, level:1};
+  if (scenario === 'at-shop') state = act(state,'roll').state;
+  const id = randomUUID(), at = new Date().toISOString();
+  const record = {
+    id, sessionId, gameId, title:'鲸湾商街', startedAt:at, version:1,
+    roles:['human','whale'], state, view:view(state), moves:[],
+    events:[{seq:1, round:1, kind:'chat', seat:0, at, text:atTable}],
+    seenChat:1, finished:false, keepReflection:false, contextMode:'off', reflectionStatus:'off',
+  };
+  await writeFile(join(root,'plugins/games/data/matches',id+'.json'),JSON.stringify(record),{flag:'wx'});
+  await app.runtime.action('games','reload');
+  return id;
+}
+
+async function waitForIdle(json) {
+  for (let attempts = 0; attempts < 150; attempts++) {
+    const state = await json(api);
+    assert.ok(!state.error,state.error);
+    if (!state.busy) return;
+    await delay(40);
+  }
+  assert.fail('鲸鲸未完成回合');
+}
+
+async function resumeAndRead(json,id) {
+  await json(api,{op:'retry',id});
+  await waitForIdle(json);
+  const {match} = await json(api+'?id='+id);
+  assert.equal(match.view.current,0);
+  return match;
+}
+
+function checkMoves(moves,initial,ids) {
+  assert.equal(moves.length,ids.length);
+  let before = initial;
+  for (const [index,move] of moves.entries()) {
+    const expected = before.actions.find(choice => choice.id === ids[index]);
+    assert.ok(expected,ids[index] + ' 是该步可选的行动');
+    // Earlier platform versions record the action's public label only.
+    assert.equal(move.action,expected.label);
+    if (Object.hasOwn(move,'actionId')) assert.equal(move.actionId,expected.id);
+    before = move.view;
+  }
+}
+
+async function play(scenario) {
+  let result;
+  await withIsolatedHost(async host => {
+    const {app, json} = host, session = await app.sessions.current();
+    app.llm.chat = async () => ({text:'收到。',toolCalls:[],usage:{}});
+    await app.sessions.chat(session,outside,() => {});
+    const id = await putAtWhaleTurn(host,session,scenario);
+    const initial = (await json(api+'?id='+id)).match.view;
+    const decisions = [];
+    let reads = 0, requests = 0, firstChars = 0, chars = 0, interrupted = false;
+    app.llm.chat = async ({messages, tools = []}) => {
+      assert.ok(++requests <= 12,'模型调用超过本用例的上限');
+      const size = JSON.stringify({messages,tools}).length;
+      if (requests === 1) firstChars = size;
+      chars += size;
+      const data = readModelTable(messages);
+      if (!data) {
+        reads++;
+        return requestModelTable();
+      }
+      const supplied = messages.at(-1).role !== 'tool';
+      if (supplied) {
+        const offered = tools.map(tool => tool.function.name);
+        assert.ok(offered.includes('games_table_now'),'仍可补读完整地图或更早的对话');
+        assert.ok(!offered.includes('games_view_frame'),'商街无需图像工具');
+      }
+      const text = JSON.stringify(messages);
+      assert.ok(text.includes(outside), '全量档保留日常对话');
+      assert.equal(data.game,'鲸湾商街');
+      assert.ok(data.events.some(event => event.text === atTable));
+      const phase = data.view.phase, heard = data.events.some(event => event.text === interruption);
+      const planned = data.turnPlanSpec != null;
+      decisions.push({phase,heard,planned,supplied});
+      let answer;
+      if (phase === 'roll') {
+        answer = {action:'roll'};
+        if (scenario !== 'unplanned' && planned && !heard) {
+          answer.plan = scenario === 'over-budget' ? {...plan,maxPrice:84} : plan;
+        }
+        if (scenario === 'interrupt' && !interrupted) {
+          interrupted = true;
+          await json(api,{op:'chat',id,text:interruption,requestId:randomUUID()});
+        }
+      } else if (phase === 'route') {
+        const points = data.view.岔路落点;
+        assert.deepEqual(points ? [points.沿街,points.捷径] : [data.view.routeChoice.streetTo,data.view.routeChoice.shortcutTo],
+          [7,15], '两条路线的落点均可供决策');
+        answer = {action:'street'};
+      } else if (phase === 'buyout') {
+        const plot = data.view.board?.[5];
+        const trade = data.view.地图?.[5] ?? [plot.name,plot.owner,plot.level,plot.rent,plot.buyoutPrice];
+        assert.deepEqual(trade,['水手面包房',0,1,16,128], '知道原业主、已付租金和要约价格');
+        assert.equal(data.view.席况?.[1][1] ?? data.view.players[1].cash,304, '已扣租金后的最新现金');
+        answer = {action:'buyout'};
+      } else if (phase === 'buy') {
+        if (scenario !== 'junction') {
+          assert.equal(data.view.地图?.[5]?.[1] ?? data.view.board[5].price,85, '实际开价进入第二次决策');
+        }
+        answer = {action:heard || ['junction','over-budget'].includes(scenario) ? 'pass' : 'buy'};
+      }
+      else assert.fail('意外决策阶段 ' + phase);
+      assert.ok(data.view.actions.some(choice => choice.id === answer.action));
+      return reply(answer);
+    };
+
+    const match = await resumeAndRead(json,id);
+    const moves = match.moves.filter(move => move.seat === 1);
+    const targets = {
+      planned:['roll','buy'], unplanned:['roll','buy'], rival:['roll','buyout'],
+      interrupt:['roll','pass'], 'over-budget':['roll','pass'], junction:['roll','street','pass'],
+    };
+    checkMoves(moves,initial,targets[scenario]);
+    assert.equal(match.events.filter(event => event.kind === 'action').length,moves.length);
+    const land = moves[0].view;
+    if (scenario !== 'junction') {
+      assert.equal(land.players[1].position,5);
+      assert.deepEqual(land.dice,[4,1]);
+    }
+    const final = match.view;
+    if (scenario === 'planned' || scenario === 'unplanned') {
+      assert.equal(land.board[5].owner,null);
+      assert.equal(final.board[5].owner,1);
+      assert.equal(final.players[1].cash,235);
+    } else if (scenario === 'interrupt' || scenario === 'over-budget') {
+      assert.ok(decisions.some(row => row.phase === 'buy' && (scenario === 'over-budget' || row.heard)),
+        '到店重新决定，并读到在途插话');
+      assert.equal(final.board[5].owner,null);
+      assert.equal(final.players[1].cash,320);
+    } else if (scenario === 'rival') {
+      assert.ok(decisions.some(row => row.phase === 'buyout'),'鲸鲸实际看到收购局面');
+      assert.equal(land.board[5].owner,0);
+      assert.equal(final.board[5].owner,1);
+      assert.equal(final.players[1].cash,176);
+      assert.equal(final.players[0].cash,464);
+    } else {
+      assert.deepEqual(decisions.map(row => row.phase),['roll','route','buy']);
+      assert.equal(final.board[7].owner,null);
+    }
+    const inline = reads === 0, canPlan = decisions[0]?.planned;
+    const expectedData = process.env.WHALELIFE_EXPECT_TASK_DATA;
+    if (expectedData !== undefined) {
+      assert.ok(['true','false'].includes(expectedData));
+      assert.ok(decisions.every(row => row.supplied === (expectedData === 'true')),
+        '每次普通决策的首笔是否携带棋盘应和指定组合一致');
+    }
+    if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') {
+      assert.ok(inline && canPlan,'联调必须使用支持首包棋盘和计划的宿主、父插件和商街发行包');
+    }
+    if (scenario === 'planned') {
+      assert.deepEqual(decisions.map(row => row.phase),canPlan ? ['roll'] : ['roll','buy']);
+    }
+    if (scenario === 'planned' && canPlan) {
+      assert.equal(moves[1].automatic,'plan');
+      assert.equal(moves[1].planFromSeq,moves[0].seq);
+      assert.equal(match.events.find(event => event.seq === moves[1].seq).planFromSeq,moves[0].seq);
+    } else {
+      assert.ok(moves.every(move => move.automatic !== 'plan'),'每一步应来自鲸鲸当时的选择');
+    }
+    if (scenario === 'unplanned') assert.deepEqual(decisions.map(row => row.phase),['roll','buy']);
+    assert.equal(reads,decisions.filter(row => !row.supplied).length);
+    assert.equal(requests,decisions.length + reads);
+    let ordinary = '';
+    app.llm.chat = async ({messages}) => {
+      ordinary = JSON.stringify(messages);
+      return {text:'好。',toolCalls:[],usage:{}};
+    };
+    await app.sessions.chat(session,'继续刚才的话。',() => {});
+    assert.ok(ordinary.includes(outside));
+    assert.ok(!ordinary.includes(atTable),'桌面材料留在游戏任务中');
+    assert.ok(!ordinary.includes('buy-empty'),'条件计划没有写回日常会话');
+    result = {requests, firstChars, chars, inline, canPlan, final};
+  });
+  return result;
+}
+
+test('同一盘面分别授权买店和逐步决定，对比真实请求与结算', {timeout:90000}, async t => {
+  const planned = await play('planned'), unplanned = await play('unplanned');
+  assert.deepEqual(planned.final,unplanned.final,'相同的决定应产生相同的最终棋面和移动轨迹');
+  if (planned.canPlan) {
+    assert.ok(planned.requests < unplanned.requests);
+    assert.ok(planned.chars < unplanned.chars);
+  }
+  t.diagnostic('授权购买/逐步决定的请求数 '+planned.requests+'/'+unplanned.requests+
+    '，首笔输入字符数 '+planned.firstChars+'/'+unplanned.firstChars+
+    '，累计 messages 与 tools 序列化字符数 '+planned.chars+'/'+unplanned.chars+'。');
+});
+
+test('原桌原盘面再次询问时，鲸鲸可以作出不同选择', {timeout:45000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json,root} = host, session = await app.sessions.current();
+    const id = await putAtWhaleTurn(host,session,'at-shop');
+    const path = join(root,'plugins/games/data/matches',id+'.json');
+    const snapshot = await readFile(path);
+    const boards = [];
+    for (const action of ['buy','pass']) {
+      // Restore the same isolated save without restarting the model, host, or plugins.
+      if (action === 'pass') await writeFile(path,snapshot);
+      app.llm.chat = async ({messages}) => {
+        const table = readModelTable(messages);
+        if (!table) return requestModelTable();
+        assert.equal(table.view.phase,'buy');
+        boards.push(table);
+        return reply({action});
+      };
+      const match = await resumeAndRead(json,id);
+      checkMoves(match.moves,JSON.parse(snapshot).view,[action]);
+      assert.equal(match.view.board[5].owner,action === 'buy' ? 1 : null);
+    }
+    assert.equal(boards.length,2,'两次询问都到达模型');
+    assert.deepEqual(boards[0],boards[1],'同一个桌面材料也不能复用之前的决定');
+  }));
+
+test('Web 切换人格后，原桌保留受邀人格的模型，未绑人格的旧桌跟随当前邀请', {timeout:60000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json,root} = host, session = await app.sessions.current();
+    const invited = '受邀人格夹具：我在海边读潮汐。', observer = '旁观人格夹具：我在山上数松树。';
+    await writeFile(join(root,'fixture.md'),invited);
+    const settings = await json('/api/model-config');
+    const first = {...settings.models[0],name:'海边模型'};
+    const second = {...first,id:'observer-model',name:'山上模型',model:'mock-observer'};
+    const configured = await json('/api/model-config',{
+      revision:settings.revision, providers:settings.providers, models:[first,second],
+      bindings:settings.bindings, personaModels:Object.fromEntries(settings.personas.map(row => [row.id,row.model])),
+    });
+    const created = await json('/api/persona/config',{
+      configRevision:configured.revision, name:'山上旁观者', model:second.id, prompt:observer, activate:false,
+    });
+    let expected = invited, expectedModel = 'mock', ordinary = false;
+    const seen = [];
+    app.llm.chat = async ({provider,messages}) => {
+      const system = messages[0].content;
+      assert.ok(system.includes(expected));
+      assert.ok(!system.includes(expected === invited ? observer : invited));
+      assert.equal(provider.model,expectedModel,'实际发往该人格选择的模型');
+      if (ordinary) {
+        seen.push('普通会话');
+        return {text:'我在山上。',toolCalls:[],usage:{}};
+      }
+      const board = readModelTable(messages);
+      if (!board) return requestModelTable();
+      assert.equal(board.game,'鲸湾商街');
+      seen.push(board.mode);
+      return reply(board.mode === 'chat' ? {say:'看见了。'} : {action:'pass'});
+    };
+    const {id} = await json(api,{op:'start',gameId,seating:{inviteWhale:true,botCount:0}});
+    async function tableChat(text) {
+      await json(api,{op:'chat',id,requestId:randomUUID(),text});
+      await waitForIdle(json);
+    }
+    await tableChat('坐下来聊聊吧。');
+    await json('/api/persona/config',{...created.persona,configRevision:created.config.revision,activate:true});
+    assert.equal((await json('/api/status')).personaName,'山上旁观者');
+    await app.runtime.action('games','reload');
+    await tableChat('我们继续聊。');
+    ordinary = true;
+    expected = observer;
+    expectedModel = second.model;
+    await app.sessions.chat(session,'现在谁在普通会话？',() => {});
+    ordinary = false;
+    const oldId = await putAtWhaleTurn(host,session,'at-shop');
+    const path = join(root,'plugins/games/data/matches',oldId+'.json');
+    assert.equal(JSON.parse(await readFile(path)).personaId,undefined);
+    await resumeAndRead(json,oldId);
+    assert.equal(JSON.parse(await readFile(path)).personaId,created.persona.id);
+    assert.deepEqual(seen,['chat','chat','普通会话','turn']);
+  }));
+
+for (const [scenario,name] of [['junction','岔路'],['rival','对手的店'],['interrupt','玩家在途插话'],['over-budget','超出鲸鲸自己定的开价']]) {
+  test(name+'需要新局面和鲸鲸的下一次决定',{timeout:45000},() => play(scenario));
+}

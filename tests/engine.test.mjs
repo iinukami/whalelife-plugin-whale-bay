@@ -4,7 +4,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newGame, view, modelView, act, bot } from '../src/engine.mjs';
+import { newGame, view, modelView, turnPlanSpec, resolveTurnPlan, act, bot } from '../src/engine.mjs';
 import { board, rounds, soloTarget, startingCash } from '../src/board.mjs';
 import { drawInt, rollDice } from '../src/forge/rules.mjs';
 
@@ -461,6 +461,87 @@ test('只给唯一的普通骰或保留现金标明机械动作，背包、购�
   state.players[1].cash = 0;
   assert.deepEqual(ids(state),['collect']);
   assert.equal(view(state).actions[0].forced, undefined);
+});
+
+test('鲸鲸自选骰子和开店条件，计划只办理同一回合的下一次普通买入', () => {
+  const plan = {kind:'buy-empty', tiles:[2,5], maxPrice:85, keepCash:235};
+  for (const [seed,action,position] of [[1,'roll',5], [0,'use-wind',5], [0,'use-compass-2',2]]) {
+    const state = newGame(duel,seed);
+    state.current = 1;
+    const before = view(state);
+    assert.deepEqual(turnPlanSpec(before,{seat:1}).eligibleTiles,[1,2,4,5]);
+    assert.equal(turnPlanSpec(before,{seat:0}),null);
+    const landed = act(state,action).state;
+    const after = view(landed);
+    assert.equal(after.players[1].position,position);
+    const next = resolveTurnPlan(before,after,{seat:1,action,plan});
+    assert.equal(next,'buy');
+    assert.equal(resolveTurnPlan(before,after,{seat:1,action,plan:{...plan,tiles:'any'}}),'buy');
+    assert.equal(turnPlanSpec(after,{seat:1}),null);
+    assert.equal(landed.shops[position],null, '评估条件本身没有花钱');
+    const bought = act(landed,next).state;
+    assert.equal(bought.shops[position].owner,1);
+    assert.equal(bought.players[1].cash,startingCash-board[position].price);
+    assert.equal(resolveTurnPlan(before,view(bought),{seat:1,action,plan}),null);
+    assert.throws(() => act(bought,next), /当前不可用/);
+  }
+});
+
+test('不猜测鲸鲸的预算、目标或拒买意图，任何不匹配都回到真实选择', () => {
+  const state = newGame(duel,0);
+  state.current = 1;
+  const before = view(state), action = 'use-compass-2';
+  const after = view(act(state,action).state);
+  const plan = {kind:'buy-empty', tiles:[2], maxPrice:65, keepCash:255};
+  const resolve = (value, changed = after) => resolveTurnPlan(before,changed,{seat:1,action,plan:value});
+  assert.equal(resolve(plan),'buy');
+  for (const value of [
+    null, {}, {kind:'buy-empty',tiles:[2]}, {...plan,kind:'pass'}, {...plan,maxPrice:64},
+    {...plan,keepCash:256}, {...plan,tiles:[1]}, {...plan,tiles:'all'}, {...plan,tiles:[2,'1']},
+    {...plan,tiles:[2,3]}, {...plan,maxPrice:'65'}, {...plan,keepCash:-1}, {...plan,alwaysBuy:true},
+  ]) assert.equal(resolve(value),null);
+  assert.equal(resolve(plan,{...after,round:2}),null);
+  assert.equal(resolve(plan,{...after,current:0}),null);
+  assert.equal(resolve(plan,{...after,seq:after.seq+1}),null);
+  assert.equal(resolve(plan,{...after,actions:[...after.actions,{id:'new-choice'}]}),null);
+  const repriced = structuredClone(after);
+  repriced.board[2].price--;
+  assert.equal(resolve(plan,repriced),null);
+  assert.equal(resolveTurnPlan(before,after,{seat:0,action,plan}),null);
+  assert.equal(resolveTurnPlan(before,after,{seat:1,action:'stock-wind',plan}),null);
+  for (const differentRoll of ['roll','use-wind','use-compass-1']) {
+    assert.equal(resolveTurnPlan(before,after,{seat:1,action:differentRoll,plan}),null);
+  }
+  for (const seed of [1,2,3,4]) {
+    assert.deepEqual(turnPlanSpec(view({...state,seed}),{seat:1}),turnPlanSpec(before,{seat:1}),
+      '可达店面仅由公开资料推算，不取决于未掷的点数');
+  }
+});
+
+test('岔路、收购、事件、途中收款及备货后掷骰保留重新决策的机会', () => {
+  const plan = {kind:'buy-empty', tiles:'any', maxPrice:320, keepCash:0};
+  const cases = [
+    {from:5, action:'use-compass-3', phase:'route'},
+    {from:0, action:'use-compass-2', owner:0, phase:'buyout'},
+    {from:0, action:'use-compass-2', owner:1, phase:'upgrade'},
+    {from:0, action:'use-compass-3'},
+    {from:23, action:'use-compass-3', phase:'buy'},
+    {from:0, action:'stock-wind', phase:'buy'},
+  ];
+  for (const {from,action,owner,phase} of cases) {
+    const state = newGame(duel,1);
+    state.current = 1;
+    state.players[1].position = from;
+    if (owner !== undefined) state.shops[2] = {owner,level:1};
+    const before = view(state), landed = act(state,action).state;
+    if (phase) assert.equal(landed.phase,phase);
+    else assert.ok(landed.trail.at(-1).event);
+    assert.equal(resolveTurnPlan(before,view(landed),{seat:1,action,plan}),null);
+    if (phase === 'route') {
+      const continued = view(act(landed,'street').state);
+      assert.equal(resolveTurnPlan(before,continued,{seat:1,action,plan}),null);
+    }
+  }
 });
 
 test('同一场四席十八轮逐步对比公开局面与模型摘要，统计鲸鲸实际可跳过的步骤', t => {

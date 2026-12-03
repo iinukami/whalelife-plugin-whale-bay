@@ -11,6 +11,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { newGame, view } from '../src/engine.mjs';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -95,11 +96,8 @@ test('中央掷骰、定步道具、连铺收租和收购即时展示', {timeout
     const opponent = Promise.withResolvers();
     app.llm.chat = async request => {
       await opponent.promise;
-      const last = request.messages.at(-1);
-      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
-        {id:randomUUID(), name:'games_table_now', arguments:'{}'},
-      ]};
-      const {result} = JSON.parse(last.content);
+      const result = readModelTable(request.messages);
+      if (!result) return requestModelTable();
       assert.ok(result.view.actions.some(choice => choice.id === 'use-compass-1'));
       return {text:JSON.stringify({action:'use-compass-1'}), usage:{}, toolCalls:[]};
     };

@@ -11,6 +11,7 @@ import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { newGame, view } from '../src/engine.mjs';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -48,11 +49,8 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
     }), {flag:'wx'});
     await app.runtime.action('games', 'reload');
     app.llm.chat = async request => {
-      const last = request.messages.at(-1);
-      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
-        {id:randomUUID(), name:'games_table_now', arguments:'{}'},
-      ]};
-      const { result } = JSON.parse(last.content);
+      const result = readModelTable(request.messages);
+      if (!result) return requestModelTable();
       return {text:JSON.stringify({action:result.view.actions[0].id}), toolCalls:[], usage:{}};
     };
 

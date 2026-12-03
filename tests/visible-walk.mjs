@@ -72,19 +72,18 @@ async function captureRoll(page, section, roll, directory) {
   return shots;
 }
 
-// Restore an isolated game that reached the middle of the atlas through ordinary legal
-// actions. Seed 39 arrives at 风向标 in round nine; its next roll is 1 + 1. A camera
-// glued to the token can pan the scenery across both blocks without moving the token.
-async function resumeCentralStreet(host, page) {
+// Seed 39 reaches 风向标 in round nine and then rolls 1 + 1. Seed 12 rolls 2 + 1
+// into an immediate payout, so the next turn's roll button returns over the mobile map.
+async function resumeFixture(host, page, {seed, actions, from}) {
   const id = (await host.json(api)).active.id;
   assert.match(id,/^[a-f0-9-]{36}$/);
   await page.goto('about:blank');
   const file = join(host.root, 'plugins/games/data/matches', id + '.json');
   const record = JSON.parse(await readFile(file, 'utf8'));
-  let state = newGame({inviteWhale:false,botCount:0}, 39);
-  for (let i=0; i<16; i++) state = act(state, view(state).actions[0].id).state;
-  assert.equal(state.players[0].position, 15);
-  Object.assign(record, {state, view:view(state), version:record.version + 16});
+  let state = newGame({inviteWhale:false,botCount:0}, seed);
+  for (let i=0; i<actions; i++) state = act(state, view(state).actions[0].id).state;
+  assert.equal(state.players[0].position, from);
+  Object.assign(record, {state, view:view(state), version:record.version + actions});
   await writeFile(file, JSON.stringify(record));
   await host.app.runtime.action('games','reload');
   await page.goto(host.origin + table);
@@ -93,9 +92,9 @@ async function resumeCentralStreet(host, page) {
 for (const scenario of [
   {id:'table-wide', width:1360, height:820, motion:'no-preference'},
   {id:'table-reduced', width:1280, height:720, motion:'reduce'},
-  {id:'table-center', width:1360, height:820, motion:'no-preference', center:true},
+  {id:'table-center', width:1360, height:820, motion:'no-preference', fixture:{seed:39,actions:16,from:15}},
   {id:'standard', width:1360, height:820, motion:'no-preference', shared:true},
-  {id:'table-mobile', width:390, height:844, motion:'no-preference'},
+  {id:'table-mobile', width:390, height:844, motion:'no-preference', fixture:{seed:12,actions:0,from:0}},
 ]) {
   test('从游戏大厅掷骰后可看到棋子在不同街格间移动 · ' + scenario.id, {timeout:90000}, () =>
     withIsolatedHost(async host => {
@@ -112,7 +111,7 @@ for (const scenario of [
         await page.locator('#bot-count').selectOption('0');
         await page.getByRole('button', {name:'开一桌',exact:true}).click();
         await page.getByRole('button', {name:'掷骰子',exact:true}).waitFor();
-        if (scenario.center) await resumeCentralStreet(host, page);
+        if (scenario.fixture) await resumeFixture(host, page, scenario.fixture);
         if (scenario.shared) await page.goto(origin + table.replace(/table$/, 'standard'));
         const roll = page.getByRole('button', {name:'掷骰子',exact:true});
         await roll.waitFor();
@@ -132,6 +131,12 @@ for (const scenario of [
           frames:samples.length, visible:track.length, distinct:distinct.length, span:Math.round(span)};
         if (directory) await writeFile(join(directory,'frames.json'), JSON.stringify({...result,samples},null,2));
         const diagnostic = JSON.stringify(result);
+        if (scenario.id === 'table-mobile') {
+          assert.deepEqual(match.view.dice, [2,1]);
+          assert.equal(match.view.phase, 'roll');
+          assert.ok(await roll.isVisible(), '下一轮的中央掷骰按钮应已出现');
+          assert.ok(samples.at(-1).pawn, '下一轮等待掷骰时，画面应同时显示棋子 ' + diagnostic);
+        }
         assert.ok(track.length >= samples.length * 0.7, '画面中大部分时间没有找到玩家的棋子 ' + diagnostic);
         assert.ok(distinct.length >= 3 && span >= 42, '画面中缺少可辨认的中间位置 ' + diagnostic);
       } finally { await browser.close(); }

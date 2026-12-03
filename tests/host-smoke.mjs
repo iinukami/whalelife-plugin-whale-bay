@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 
 test('independent package loads, plays, survives reload, and releases its registration', {timeout:120000}, () =>
   withIsolatedHost(async ({app, request, json}) => {
@@ -30,11 +31,9 @@ test('independent package loads, plays, survives reload, and releases its regist
     assert.equal((await catalog()).active, null, '看地图预览不会开桌');
     let modelCalls = 0;
     app.llm.chat = async request => {
-      const last = request.messages.at(-1);
-      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
-        {id:'table-read-' + ++modelCalls, name:'games_table_now', arguments:'{}'},
-      ]};
-      const {result} = JSON.parse(last.content);
+      modelCalls++;
+      const result = readModelTable(request.messages);
+      if (!result) return requestModelTable();
       if (result.viewIsSummary) {
         assert.equal(result.seats[result.seat].role, 'whale');
         assert.equal(result.view.current, result.seat);

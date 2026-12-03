@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 
@@ -15,9 +16,8 @@ test('结算后在原桌发言，由安装的父插件登记、回复并在刷�
   withIsolatedHost(async ({ app, origin, json, request }) => {
     const answer = '面包房和船票小亭都值得回去看看。';
     app.llm.chat = async req => {
-      const last = req.messages.at(-1);
-      if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[{id:randomUUID(), name:'games_table_now', arguments:'{}'}]};
-      const { result } = JSON.parse(last.content);
+      const result = readModelTable(req.messages);
+      if (!result) return requestModelTable();
       const reply = result.mode === 'turn' ? {action:result.view.actions[0].id} : {say:answer};
       return {text:JSON.stringify(reply), usage:{}, toolCalls:[]};
     };
@@ -91,8 +91,9 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       const url = origin + api;
-      // The real platform supplies the finished game and its events. The route models only
-      // the optional postgame chat contract so both states stay testable on older hosts.
+      // Exercise optional display fields on parents from before they were introduced.
+      events.push({kind:'action',automatic:'plan',seat:1,round:match.view.round,seq:events.length+1,
+        text:'鲸鲸按开局报价购下了水手面包房。'});
       delete snapshot.active.chat;
       const sent = [];
       await page.route(url, async route => {
@@ -109,6 +110,7 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       });
       await page.goto(origin + table);
       const notes = page.locator('#notes'), all = page.locator('#notes-all');
+      await notes.getByText('按计划开店',{exact:true}).waitFor();
       const input = page.getByRole('textbox', {name:'本桌公开消息'});
       await page.waitForFunction(() => document.querySelector('#notes .note-chat') || !document.querySelector('#notice').hidden,
         undefined, {timeout:10000}).catch(error => { throw Error(errors.join('\n') || error.message); });

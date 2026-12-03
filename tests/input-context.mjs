@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { api, gameId, withIsolatedHost } from './isolated-host.mjs';
+import { readModelTable, requestModelTable } from './model-table.mjs';
 
 const persona = '人格夹具：用钟声形容码头的天气。';
 const conversation = '普通会话夹具：周二要给草帽缝一枚蓝纽扣。';
@@ -53,17 +54,18 @@ for (const mode of ['full','table']) {
       const tasks = new Set();
       const observed = [];
       const offeredTools = new Set();
+      let fallbackReads = 0;
       app.llm.chat = async ({messages, tools = []}) => {
         const input = JSON.stringify(messages);
         for (const tool of tools) offeredTools.add(tool.function.name);
         observed.push({persona:input.includes(persona),history:input.includes(conversation),fact:input.includes(fact)});
-        const last = messages.at(-1);
-        if (last.role !== 'tool') return {text:'', usage:{}, toolCalls:[
-          {id:randomUUID(),name:'games_table_now',arguments:'{}'},
-        ]};
-        const {result} = JSON.parse(last.content);
+        const result = readModelTable(messages);
+        if (!result) {
+          fallbackReads++;
+          return requestModelTable();
+        }
         assert.equal(result.game,'鲸湾商街');
-        assert.ok(result.events.some(event => event.text === tableChat), '本桌玩家的发言进入了真实工具结果');
+        assert.ok(result.events.some(event => event.text === tableChat), '本桌玩家的发言应出现在模型收到的本轮事件中');
         tasks.add(result.mode);
         const reply = result.mode === 'turn' ? {action:result.view.actions[0].id} : {say:answer};
         return {text:JSON.stringify(reply), toolCalls:[], usage:{}};
@@ -84,6 +86,9 @@ for (const mode of ['full','table']) {
         match = await settled(json);
       }
       assert.deepEqual([...tasks].sort(),['chat','turn']);
+      if (process.env.WHALELIFE_EXPECT_TASK_DATA === 'true') {
+        assert.equal(fallbackReads,0,'新桌首条聊天和后续行动都应首次请求即看到本桌');
+      }
       if (mode === 'table') {
         assert.deepEqual([...offeredTools],['games_table_now'], '这款游戏只需读取本桌，模型不能请求桌外记忆工具');
       }

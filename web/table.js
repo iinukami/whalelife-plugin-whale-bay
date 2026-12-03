@@ -526,6 +526,11 @@ function noteRow(match, event) {
   const row = element('li', null, chat ? 'note-chat' : 'note-activity');
   row.dataset.kind = event.kind;
   const round = element('small', event.phase === 'postgame' ? '局后' : '第 ' + event.round + ' 轮');
+  if (event.kind === 'action' && event.automatic === 'plan') {
+    const planned = element('span', '按计划开店', 'note-plan');
+    planned.title = '落点和金额符合鲸鲸掷骰前给出的购买条件。';
+    round.append(planned);
+  }
   if (chat) {
     const author = element('div', null, 'note-author');
     row.dataset.seat = String(event.seat);

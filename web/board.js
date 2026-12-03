@@ -330,8 +330,17 @@ function openProperties(scene, seat) {
 function centerAt(scene, point, smooth = false) {
   if (!point || scene.camera === 'overview') return;
   const {stage, port} = scene;
+  const x = stage.clientWidth * point[0] / 100;
+  let focusX = port.clientWidth / 2;
+  if (scene.board.id === 'game-board' && scene.camera === 'follow' && scene.view.phase === 'roll' &&
+      scene.view.players[scene.view.current]?.role === 'human' && matchMedia('(max-width:698px) and (orientation:portrait)').matches) {
+    // The roll button occupies the center of the portrait map. Keep the waiting pawn
+    // alongside it, using the right side when the atlas can no longer pan to the left slot.
+    const inset = port.clientWidth * .2;
+    focusX = x <= stage.clientWidth - port.clientWidth + inset ? inset : port.clientWidth - inset;
+  }
   port.scrollTo({
-    left: stage.clientWidth * point[0] / 100 - port.clientWidth / 2,
+    left: x - focusX,
     top: stage.clientHeight * point[1] / 100 - port.clientHeight * .55,
     behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
   });

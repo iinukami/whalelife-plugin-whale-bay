@@ -200,6 +200,7 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .note-author .harbour-pawn { width:20px; height:20px; align-self:center }
 .note-activity { display:flex; align-items:baseline; gap:7px }
 .note-activity small { flex:none }
+.note-plan { display:block; color:#376450; font-weight:600 }
 .note-activity .note-text { min-width:0; margin:0 }
 .note-author strong { font-weight: 650; color: #225347 }
 .note-author small,.note-activity small { font-size: 11px; color: #647267 }
