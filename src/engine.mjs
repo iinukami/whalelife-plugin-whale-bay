@@ -123,6 +123,66 @@ function routeOptions(state) {
   return { route, street, shortcut };
 }
 
+// A roll can reach the junction exactly, stop there with steps remaining, or
+// pass it without being offered a ride. Use the same walk for play and previews.
+function walkUntilChoice(from, steps, size, route, cash, pierPayment) {
+  const walk = walkBoard(from, steps, size);
+  const junction = [from, ...walk.path.slice(0, -1)].indexOf(route.from);
+  if (junction >= 0) {
+    const approach = walk.path.slice(0, junction);
+    if (cash + (approach.includes(0) ? pierPayment : 0) >= route.fare) {
+      return { to:route.from, path:approach, remaining:steps - junction };
+    }
+  }
+  return { to:walk.to, path:walk.path, remaining:0 };
+}
+
+// Counts of ordered fair-die faces producing each total, starting at 2 and 3.
+const pairWays = [1,2,3,4,5,6,5,4,3,2,1];
+const tripleWays = [1,3,6,10,15,21,25,27,27,25,21,15,10,6,3,1];
+const landingKinds = ['可买空铺','买不起空铺','对手铺','自家铺','事件','市集','码头','停岔'];
+
+function dicePreview(desk, player, route, pierPayment) {
+  const legal = new Set(desk.actions.map(action => action.id));
+  const walk = (steps, cash) => walkUntilChoice(player.position, steps, desk.board.length, route, cash, pierPayment);
+  function counts(ways, first, cash) {
+    const tally = Array(landingKinds.length + 1).fill(0);
+    ways.forEach((weight, i) => {
+      const stop = walk(first + i, cash);
+      const tile = desk.board[stop.to];
+      const crossed = stop.path.includes(0);
+      let kind = '停岔';
+      if (!stop.remaining) {
+        if (tile.kind === 'shop') {
+          if (tile.owner == null) kind = cash + (crossed ? pierPayment : 0) >= tile.price ? '可买空铺' : '买不起空铺';
+          else kind = tile.owner === desk.current ? '自家铺' : '对手铺';
+        } else kind = {event:'事件', market:'市集', pier:'码头'}[tile.kind];
+      }
+      tally[landingKinds.indexOf(kind)] += weight;
+      if (crossed) tally[landingKinds.length] += weight;
+    });
+    return tally;
+  }
+  const normal = counts(pairWays, 2, player.cash);
+  const result = { 列:landingKinds.join('/') + '，末列另计领到码头款的面数', 普通36:normal };
+  if (legal.has('use-wind')) result.顺风216 = counts(tripleWays, 3, player.cash);
+  if (legal.has('use-compass-1')) {
+    result.定步1至6 = Array.from({length:6}, (_, i) => {
+      const stop = walk(i + 1, player.cash);
+      return stop.remaining ? '岔' + stop.to : stop.to;
+    });
+  }
+  for (const item of desk.items) {
+    if (!legal.has('stock-' + item.id)) continue;
+    result.备货 = '扣价入包，本次掷普通骰。未另列的同普通36。';
+    const stocked = counts(pairWays, 2, player.cash - item.price);
+    if (stocked.some((count, i) => count !== normal[i])) {
+      result[item.id === 'compass' ? '买定步后36' : '买顺风后36'] = stocked;
+    }
+  }
+  return result;
+}
+
 function eventOptions(state) {
   const card = news.find(item => item.id === state.eventId);
   const actions = [{ id: 'collect', label: `领取 ${card.payout} 贝币` }];
@@ -245,6 +305,10 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   const open = publicView.routes?.find(route => route.open);
   if (open) {
     summary.捷径 = { 名:open.name, 从:open.from, 到:open.to, 费:open.fare };
+    if (mode === 'turn' && phase === 'roll' && seat === publicView.current && player?.role === 'whale' &&
+        publicView.actions?.length > 1 && Array.isArray(publicView.items)) {
+      summary.骰面速查 = dicePreview(publicView, player, open, summary.本席收入.经过码头);
+    }
     if (routeChoice) {
       summary.岔路落点 = { 余步:routeChoice.remaining, 沿街:routeChoice.streetTo, 捷径:routeChoice.shortcutTo,
         沿街经过码头:open.from + routeChoice.remaining >= tiles.length,
@@ -463,16 +527,14 @@ function roll(state, events, frame, actionId) {
   }
   state.diceSeat = state.current;
   const total = state.dice.reduce((sum, value) => sum + value, 0);
-  const walk = walkBoard(player.position, total, board.length);
   const route = routes.find(item => item.parity === state.round % 2);
-  const junction = [player.position, ...walk.path.slice(0, -1)].indexOf(route.from);
-  const approach = junction >= 0 ? walk.path.slice(0, junction) : null;
-  if (approach && player.cash + (approach.includes(0) ? pierIncome(state) : 0) >= route.fare) {
-    state.remaining = total - junction;
+  const walk = walkUntilChoice(player.position, total, board.length, route, player.cash, pierIncome(state));
+  if (walk.remaining) {
+    state.remaining = walk.remaining;
     state.routeId = route.id;
     state.phase = 'route';
     events.push(`${prefix}，在${board[route.from].name}遇到${route.name}。还剩 ${state.remaining} 步，可选择路线。`);
-    moveAlong(state, approach, 'roll', events, frame);
+    moveAlong(state, walk.path, 'roll', events, frame);
     return;
   }
   events.push(`${prefix}，抵达${board[walk.to].name}。`);
