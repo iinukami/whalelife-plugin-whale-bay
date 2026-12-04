@@ -380,6 +380,75 @@ function purchaseTargetActions(desk, rows) {
   return options;
 }
 
+// This is a quote for the one offer in front of the whale. Cash is the
+// already-settled public balance. The platform separately supplies actions,
+// table chat and recent receipts, and can serve the complete board on demand.
+function transactionView(desk, player, target, recentActionTexts) {
+  const {phase} = desk;
+  const plot = desk.board[player.position];
+  const summary = {
+    rules:'可保留现金。现金归零立即出局，店铺清空。打烊按现金加店铺投入结算。可查完整棋盘。',
+    phase, 本席现金:player.cash,
+  };
+  if (target) {
+    summary.购地心愿 = {格:target.id,店:target.name};
+    if (target.id !== plot.id) {
+      if (target.owner == null) summary.购地心愿.开店价 = target.price;
+      else summary.购地心愿.收购价 = target.buyoutPrice;
+    }
+  }
+  if (!Array.isArray(recentActionTexts) || !recentActionTexts.includes(desk.message)) summary.最近动态 = desk.message;
+  if (phase === 'market') {
+    const item = desk.items.find(item => item.id === 'compass');
+    summary.所在集市 = plot.name;
+    summary.现有遥控骰 = player.inventory?.compass ?? 0;
+    if (desk.actions.some(action => action.id === 'stock-compass')) {
+      summary.集市补货 = {买后现金:player.cash - item.price, 买后遥控骰:summary.现有遥控骰 + 1,
+        后续最多掷骰回合:desk.rounds - desk.round};
+      if (player.cash === item.price) summary.付清将出局 = true;
+    } else if (player.cash < item.price) {
+      summary.补货还差 = item.price - player.cash;
+    }
+    return summary;
+  }
+
+  const price = phase === 'buy' ? plot.price : phase === 'buyout' ? plot.buyoutPrice : plot.upgradeCost;
+  // Older snapshots can lack a quote. Use their normal compatibility view.
+  if (!Number.isSafeInteger(price) || price < 0) return null;
+  const offer = {店:plot.name,现价:price};
+  summary.当前交易 = offer;
+  if (phase === 'buyout') {
+    const seller = desk.players[plot.owner];
+    offer.业主 = plot.owner + '号' + (seller.role === 'human' && seller.name === '你' ? '玩家' : seller.name);
+    offer.租金已结清 = true;
+    summary.rules += '收购款付给原主，保留店铺等级。';
+  } else if (phase === 'upgrade') {
+    offer.当前整段租金 = plot.chainRent ?? plot.rent;
+  }
+  if (!desk.actions.some(action => action.id === phase)) {
+    if (player.cash < price) offer.还差 = price - player.cash;
+    return summary;
+  }
+  const remaining = player.cash - price;
+  offer.交易后余额 = remaining;
+  if (target?.id === plot.id) Object.assign(summary.购地心愿, {已到店:true,现价:price,买后余:remaining},
+    remaining === 0 && {付清将出局:true});
+  if (remaining === 0) {
+    offer.付清将出局 = true;
+    return summary;
+  }
+  if (phase === 'buyout') offer.入账资产 = shopWorth(board[plot.id],plot.level);
+  const shops = desk.board.map(tile => tile.owner == null ? null : {owner:tile.owner, level:tile.level});
+  const level = phase === 'upgrade' ? plot.level + 1 : phase === 'buyout' ? plot.level : 1;
+  shops[plot.id] = {owner:player.seat, level};
+  const {chain,chainRent} = frontage({shops}, board[plot.id]);
+  offer.成交后 = {等级:level,连铺数:chain.length,整段租金:chainRent};
+  if (phase !== 'upgrade' && districts.get(board[plot.id].group).every(tile => shops[tile.id]?.owner === player.seat)) {
+    offer.成交后.集齐街区 = plot.group;
+  }
+  return summary;
+}
+
 // Tables supplies actor, round, legal actions, rankings, seat names and recent
 // public messages separately. Never pass the replay or any engine state here.
 export function modelView(publicView, { seat = publicView.current, mode = 'turn', recentActionTexts } = {}) {
@@ -389,6 +458,10 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   const player = players[seat];
   const whaleTurn = mode === 'turn' && !settled && player?.role === 'whale' && seat === publicView.current && !legacyTurn;
   const target = player?.role === 'whale' ? tiles[player.purchaseTarget] : undefined;
+  if (whaleTurn && publicView.items?.some(item => item.id === 'compass') && ['buy','buyout','upgrade','market'].includes(phase)) {
+    const transaction = transactionView(publicView, player, target, recentActionTexts);
+    if (transaction) return transaction;
+  }
   const followingTarget = whaleTurn && target && ['roll','route'].includes(phase);
   const whaleChoice = mode === 'turn' && !settled && seat === publicView.current && player?.role === 'whale' &&
     !legacyTurn && publicView.items?.some(item => item.id === 'compass') && publicView.actions?.length > 1;
@@ -437,9 +510,9 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
 
   if (player) summary.本席收入 = seatIncome(publicView, player);
   if (whaleTurn && publicView.actions.some(action => action.id.includes('@'))) {
-    if (phase !== 'roll') summary.记心愿 = '可随行动记下想买的店，@clear 放下心愿。';
-    else if (target) summary.记心愿 = '照原心愿走就选普通骰或遥控步数，想换店才看带@格号的行动。能到目标也可以留骰、在岔口改道或到店不买。';
-    else summary.记心愿 = '你想开哪家店？带@格号的行动会随这次掷骰记下它。暂时没看中可以普通掷骰，特别想去且买得起才值得用遥控骰。';
+    if (phase !== 'roll') summary.记心愿 = '可随行动记下想买的店，也可以放下心愿。';
+    else if (target) summary.记心愿 = '普通骰或遥控骰都保留原心愿，想换店时可以随行动改记。能到目标也可以留骰、在岔口改道或到店不买。';
+    else summary.记心愿 = '你想开哪家店？可以随这次掷骰记下来。暂时没看中可以普通掷骰，特别想去且买得起才值得用遥控骰。';
   }
   if (target) summary.购地心愿 = {格:target.id,店:target.name};
   const open = publicView.routes?.find(route => route.open);
@@ -475,10 +548,6 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
       }
     }
   }
-  if (whaleChoice && phase === 'market' && publicView.actions.some(action => action.id === 'stock-compass')) {
-    summary.集市补货 = { 买后现金:player.cash - items[0].price, 买后遥控骰:(player.inventory?.compass ?? 0) + 1,
-      后续最多掷骰回合:publicView.rounds - publicView.round };
-  }
   const currentTile = tiles[players[publicView.current]?.position];
   if (currentTile?.kind === 'shop' && ['buy', 'buyout', 'upgrade'].includes(phase)) {
     const tile = board[currentTile.id];
@@ -509,6 +578,23 @@ function compassJunction(desk, player) {
   if (!steps.length) return null;
   const approach = walkBoard(player.position, distance, size).path;
   return approach.includes(0) ? null : {route, steps, approach};
+}
+
+// Give the platform the meaning of the notes already offered on this table.
+// The published actions remain authoritative for the move and its quoted price.
+export function modelActions(publicView, {seat} = {}) {
+  if (publicView.finished || publicView.current !== seat || publicView.players[seat]?.role !== 'whale') return null;
+  const variants = [];
+  for (const {id} of publicView.actions) {
+    const match = /^(roll|pass|use-compass-[1-6])@(clear|[1-9]\d*)$/.exec(id);
+    if (!match) continue;
+    const [,base,value] = match;
+    const tile = publicView.board[Number(value)];
+    if (value !== 'clear' && tile?.kind !== 'shop') continue;
+    const label = value === 'clear' ? '放下心愿' : '想买' + tile.name;
+    variants.push({id, base, value, label});
+  }
+  return variants.length ? {parameter:'购地心愿', variants} : null;
 }
 
 // Use only open information when offering the optional next action.

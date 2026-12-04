@@ -29,7 +29,8 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
   if (scenario === 'empty-bag') state.players[1].inventory.compass = 0;
   if (scenario === 'wish') state.players[0].position = 12;
   if (scenario === 'rival') state.shops[5] = {owner:0, level:1};
-  if (scenario === 'at-shop') state = act(state,'roll').state;
+  if (scenario === 'at-shop-with-chat') state.players[1].inventory.compass = 0;
+  if (scenario === 'at-shop' || scenario === 'at-shop-with-chat') state = act(state,'roll').state;
   const id = randomUUID(), at = new Date().toISOString();
   const record = {
     id, sessionId, gameId, title:'鲸湾商街', startedAt:at, version:1,
@@ -37,6 +38,13 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
     events:[{seq:1, round:1, kind:'chat', seat:0, at, text:atTable}],
     seenChat:1, finished:false, keepReflection:false, contextMode:'off', reflectionStatus:'off',
   };
+  if (scenario === 'at-shop-with-chat') {
+    for (let i = 0; i < 16; i++) {
+      record.events.push({seq:i + 2, round:1, kind:'action', seat:0, at, text:`早前的测试行动 ${i + 1}`});
+    }
+    record.events.push({seq:18, round:1, kind:'chat', seat:0, at, text:interruption});
+    record.seenChat = 0;
+  }
   await writeFile(join(root,'plugins/games/data/matches',id+'.json'),JSON.stringify(record),{flag:'wx'});
   await app.runtime.action('games','reload');
   return id;
@@ -122,14 +130,25 @@ async function play(scenario) {
           [7,15], '两条路线的落点均可供决策');
         answer = {action:'street'};
       } else if (phase === 'buyout') {
-        const plot = data.view.board?.[5];
-        const trade = data.view.地图?.[5] ?? [plot.name,plot.owner,plot.level,plot.rent,plot.buyoutPrice];
-        assert.deepEqual(trade,['水手面包房',0,1,16,170], '知道原业主、已付租金和要约价格');
-        assert.equal(data.view.席况?.[1][1] ?? data.view.players[1].cash,304, '已扣租金后的最新现金');
+        if (data.viewIsSummary) {
+          const offer = data.view.当前交易;
+          assert.equal(offer.店,'水手面包房');
+          assert.equal(offer.业主,'0号玩家');
+          assert.equal(offer.租金已结清,true);
+          assert.equal(offer.现价,170);
+          assert.equal(offer.交易后余额,134);
+          assert.equal(data.view.本席现金,304);
+          assert.equal(data.view.地图,undefined);
+        } else {
+          const {name,owner,level,rent,buyoutPrice} = data.view.board[5];
+          assert.deepEqual([name,owner,level,rent,buyoutPrice],['水手面包房',0,1,16,170]);
+          assert.equal(data.view.players[1].cash,304);
+        }
         answer = {action:'buyout'};
       } else if (phase === 'buy') {
         if (scenario !== 'junction') {
-          assert.equal(data.view.地图?.[5]?.[1] ?? data.view.board[5].price,85, '实际开价进入第二次决策');
+          assert.equal(data.viewIsSummary ? data.view.当前交易.现价 : data.view.board[5].price,85);
+          if (data.viewIsSummary) assert.equal(data.view.当前交易.交易后余额,235);
         }
         answer = {action:heard || ['junction','over-budget'].includes(scenario) ? 'pass' : 'buy'};
       }
@@ -245,6 +264,46 @@ test('原桌原盘面再次询问时，鲸鲸可以作出不同选择', {timeout
     assert.deepEqual(boards[0],boards[1],'同一个桌面材料也不能复用之前的决定');
   }));
 
+test('交易首读保留可选动作、当前桌聊和早先待答发言，完整盘面仍可补读', {timeout:45000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json} = host;
+    const id = await putAtWhaleTurn(host,await app.sessions.current(),'at-shop-with-chat');
+    const before = (await json(api+'?id='+id)).match.view;
+    let sawSummary = false, sawFullBoard = false;
+    app.llm.chat = async ({messages}) => {
+      if (messages.at(-1)?.role === 'tool') {
+        const {result} = JSON.parse(messages.at(-1).content);
+        if (result?.view && !result.mode) {
+          assert.deepEqual(result.view,before);
+          sawFullBoard = true;
+          return reply({action:'pass@5'});
+        }
+      }
+      const table = readModelTable(messages);
+      if (!table) return requestModelTable();
+      assert.equal(table.view.phase,'buy');
+      assert.deepEqual(table.view.actions,before.actions);
+      if (table.actionEventFields) {
+        const wire = readModelTable(messages,{raw:true});
+        assert.ok(wire.events.some(Array.isArray));
+        assert.ok(wire.events.some(e => e.kind === 'chat' && e.text === interruption && e.seat === 0));
+      }
+      assert.ok(table.events.some(e => e.kind === 'chat' && e.text === interruption && e.seat === 0));
+      if (!table.viewIsSummary) return reply({action:'pass@5'});
+      sawSummary = true;
+      assert.equal(table.view.地图,undefined);
+      assert.equal(table.view.当前交易.店,'水手面包房');
+      assert.ok(table.unansweredChat.some(e => e.kind === 'chat' && e.text === atTable && e.seat === 0));
+      return {text:'',usage:{},toolCalls:[{id:randomUUID(),name:'games_table_now',arguments:'{"fullView":true}'}]};
+    };
+    const result = await resumeAndRead(json,id);
+    assert.equal(sawFullBoard,sawSummary);
+    if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.ok(sawSummary);
+    assert.equal(result.view.players[1].purchaseTarget,5);
+    assert.equal(result.view.board[5].owner,null);
+    assert.equal(result.view.players[1].cash,320);
+  }));
+
 test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可用它走五格', {timeout:45000}, () =>
   withIsolatedHost(async host => {
     const {app,json,root} = host;
@@ -293,7 +352,7 @@ test('鲸鲸随掷骰记下购地心愿，重载后可改目标、取消或在�
     const id = await putAtWhaleTurn(host,session,'wish');
     const path = join(root,'plugins/games/data/matches',id+'.json');
     const responses = [], decisions = [];
-    let calls = 0;
+    let calls = 0, groupedReplies = 0;
     app.llm.chat = async ({messages}) => {
       calls++;
       const table = readModelTable(messages);
@@ -303,6 +362,12 @@ test('鲸鲸随掷骰记下购地心愿，重载后可改目标、取消或在�
       decisions.push(table.view.phase);
       const answer = decide(table);
       assert.ok(table.view.actions.some(option => option.id === answer.action),answer.action+' 应为合法行动');
+      if (table.view.actionOptions && answer.action.includes('@')) {
+        const [base,value] = answer.action.split('@');
+        assert.ok(table.view.actionOptions.allowed.some(([id,values]) => id === base && values.includes(value)));
+        groupedReplies++;
+        return reply({...answer,action:base,actionOption:value});
+      }
       return reply(answer);
     };
     responses.push(table => {
@@ -379,6 +444,7 @@ test('鲸鲸随掷骰记下购地心愿，重载后可改目标、取消或在�
     assert.equal(separate.view.players[1].purchaseTarget,undefined,'单纯桌聊不会替鲸鲸设目标');
     assert.equal(responses.length,0);
     if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.equal(calls,decisions.length);
+    if (process.env.WHALELIFE_EXPECT_GROUPED_ACTIONS === '1') assert.ok(groupedReplies > 0);
   }));
 
 test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在岔口询问', {timeout:90000}, () =>

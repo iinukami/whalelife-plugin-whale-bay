@@ -37,7 +37,10 @@ test('independent package loads, plays, survives reload, and releases its regist
       if (result.viewIsSummary) {
         assert.equal(result.seats[result.seat].role, 'whale');
         assert.equal(result.view.current, result.seat);
-        assert.equal(result.view.地图.length, 24);
+        if (['buy','buyout','upgrade','market'].includes(result.view.phase)) {
+          assert.equal(result.view.地图,undefined);
+          assert.ok(Number.isFinite(result.view.本席现金));
+        } else assert.equal(result.view.地图.length, 24);
         assert.ok(!Object.hasOwn(result.view, 'trail'));
       } else {
         assert.equal(result.view.players[result.view.current].role, 'whale');

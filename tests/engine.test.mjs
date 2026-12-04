@@ -579,7 +579,7 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   assert.deepEqual(offer.席况[1].slice(0,2), [1,678]);
   for (const source of [first, view(rented)]) {
     const packed = JSON.stringify(modelView(source, {seat:1}));
-    assert.doesNotMatch(packed, /"seed"|私有内容|"trail"|"lastMove"|"shopUpdates"|"board"|"current"|"actions"|"rules"/);
+    assert.doesNotMatch(packed, /"seed"|私有内容|"trail"|"lastMove"|"shopUpdates"|"board"|"current"|"actions"/);
   }
 
   state.round = 2;

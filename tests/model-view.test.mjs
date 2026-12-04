@@ -6,14 +6,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, modelView, newGame, view } from '../src/engine.mjs';
 
-test('只移动棋子时，模型首读中的规则和地图保留共同前缀', () => {
+test('两次选骰之间只有棋子移动时，地图和规则说明保持共同前缀', () => {
   const state = newGame({inviteWhale:true,botCount:0}, 1);
   state.current = 1;
   const before = modelView(view(state));
-  const after = modelView(view(act(state,'use-compass-2').state));
+  const whalePasses = act(act(state,'use-compass-2').state,'pass').state;
+  const humanPasses = act(act(whalePasses,'use-compass-1').state,'pass').state;
+  const after = modelView(view(humanPasses));
 
   assert.equal(before.phase, 'roll');
-  assert.equal(after.phase, 'buy');
+  assert.equal(after.phase, 'roll');
   assert.equal(before.席况[1][0], 0);
   assert.equal(after.席况[1][0], 2);
   const encoded = JSON.stringify(before);
@@ -37,6 +39,75 @@ test('续玩上一版的缓存棋盘时，鲸鲸看到待确认的新价，原�
   assert.equal(modelView(cached).地图[1][4],currentQuote);
   assert.match(modelView(cached).旧桌续玩, /确认才付款/);
   assert.equal(cached.board[1].buyoutPrice,oldQuote);
+});
+
+test('开店、收购和扩建的交易首屏按真实付款和整段租金报价', () => {
+  for (const action of ['buy','buyout','upgrade']) {
+    const state = newGame({inviteWhale:true}, 1);
+    state.current = 1;
+    Object.assign(state.players[1], {position:9, cash:400, rentCredit:8, purchaseTarget:13});
+    // This shop joins two frontages and completes the whale's four-shop district.
+    for (const id of [7,9,11]) state.shops[id] = {owner:1,level:1};
+    if (action === 'buyout') state.shops[10] = {owner:0,level:2};
+    if (action === 'upgrade') state.shops[10] = {owner:1,level:1};
+    const arrived = act(state,'use-compass-1').state, desk = view(arrived);
+    assert.equal(desk.phase,action);
+    const summary = modelView(desk);
+    const offer = summary.当前交易;
+    assert.equal(summary.地图,undefined);
+    assert.equal(summary.席况,undefined);
+    assert.ok(summary.rules.length > 0 && summary.rules.length < desk.rules.length);
+    assert.equal(summary.本席现金,arrived.players[1].cash);
+    assert.equal(summary.购地心愿.店,'海图书局');
+    assert.equal(offer.店,'小满酱园');
+    if (action === 'buyout') {
+      assert.equal(offer.业主,'0号玩家');
+      assert.equal(offer.入账资产,150);
+      assert.equal(offer.租金已结清,true);
+      assert.equal(summary.本席现金,370,'38 租金已有本席券抵 8，付给卖家 30');
+    }
+    if (action === 'upgrade') assert.equal(offer.当前整段租金,120);
+    const after = act(arrived,action).state, plot = view(after).board[10];
+    assert.equal(offer.现价,arrived.players[1].cash - after.players[1].cash);
+    assert.equal(offer.交易后余额,after.players[1].cash);
+    assert.equal(offer.成交后.等级,plot.level);
+    assert.equal(offer.成交后.连铺数,plot.chain.length);
+    assert.equal(offer.成交后.整段租金,plot.chainRent);
+    assert.equal(plot.chainRent,action === 'buy' ? 120 : 118);
+    assert.deepEqual(desk,view(arrived),'试算不会改动快照、产权或合法行动');
+    assert.equal(modelView(desk,{mode:'chat'}).地图.length,24,'在同一地点桌聊仍可谈全图');
+  }
+});
+
+test('报价提醒付清会出局，完整盘面保留原规则和动作', () => {
+  const state = newGame({inviteWhale:true}, 1);
+  state.current = 1;
+  state.players[1].cash = 65;
+  const arrived = act(state,'use-compass-2@2').state, desk = view(arrived);
+  const summary = modelView(desk);
+  assert.equal(summary.当前交易.交易后余额,0);
+  assert.equal(summary.当前交易.付清将出局,true);
+  assert.equal(summary.当前交易.成交后,undefined,'付清出局后不会持有这家店或持续收租');
+  assert.equal(act(arrived,'buy').state.players[1].eliminated,true);
+  assert.equal(act(arrived,'pass').state.players[1].cash,65);
+  assert.deepEqual(desk.actions.map(choice => choice.id),['buy','pass','pass@clear']);
+});
+
+test('集市的收入已结清，补货按眼前余额报价并保留店铺心愿', () => {
+  const state = newGame({inviteWhale:true}, 1);
+  state.current = 1;
+  Object.assign(state.players[1], {position:5,cash:6,purchaseTarget:13});
+  const arrived = act(state,'use-compass-1').state, desk = view(arrived);
+  const summary = modelView(desk);
+  assert.equal(summary.phase,'market');
+  assert.equal(summary.地图,undefined);
+  assert.equal(summary.购地心愿.店,'海图书局');
+  assert.equal(summary.所在集市,desk.board[6].name);
+  assert.equal(summary.本席现金,24);
+  assert.equal(summary.集市补货.买后现金,0);
+  assert.equal(summary.付清将出局,true);
+  assert.equal(act(arrived,'stock-compass').state.players[1].eliminated,true);
+  assert.equal(act(arrived,'pass@clear').state.players[1].cash,24);
 });
 
 test('只省略父平台实际发送且逐字相同的行动消息，棋盘和结算数据完整保留', () => {
