@@ -275,7 +275,7 @@ function renderBag() {
     const heading = element('h3', '遥控骰');
     heading.append(element('small', '持有 ' + (me.inventory?.[item.id] ?? 0)));
     const controls = element('div', null, 'bag-actions');
-    const uses = view.actions.filter(choice => choice.id.startsWith('use-compass-'));
+    const uses = view.actions.filter(choice => /^use-compass-[1-6]$/.test(choice.id));
     const choices = element('select');
     choices.setAttribute('aria-label', '遥控骰步数');
     for (const choice of uses) choices.add(new Option(choice.id.split('-').at(-1) + ' 格', choice.id));
@@ -514,7 +514,10 @@ function updateInformation(match) {
     const visible = frame?.players[seat] ?? player;
     textIfChanged(line.children[0], player.name);
     textIfChanged(line.children[1], visible.cash + ' 贝币 · ' + visible.shopCount + ' 铺');
-    textIfChanged(line.children[2], visible.eliminated ? '已出局' : view.board[visible.position]?.name || '');
+    const location = view.board[visible.position]?.name || '';
+    const target = view.board[visible.purchaseTarget];
+    const intention = player.role === 'whale' && target?.kind === 'shop' ? ' · 想买' + target.name : '';
+    textIfChanged(line.children[2], visible.eliminated ? '已出局' : location + intention);
   });
   const available = canChat(match);
   setVoiceTable(available && state.hearing ? match.id : null);

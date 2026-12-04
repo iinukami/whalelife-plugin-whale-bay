@@ -72,7 +72,7 @@ test('逐步落点与普通36面的必然、可能，均和规则逐骰逐路线
   const chain = whaleAt(6,40);
   for (const id of [9,10,11]) chain.shops[id] = {owner:0,level:2};
   for (const state of [whaleAt(0,320),whaleAt(6,18),whaleAt(23,1),whaleAt(14,11,2),withCredit,chain]) {
-    const preview = modelView(view(state)).骰面速查;
+    const preview = view(state).骰面速查;
     assert.equal(preview.逐步落点.length,12);
     const counts = {付租:[0,0],可开店:[0,0],领码头款:[0,0],事件:[0,0],遇岔:0};
     let minNet = 0, maxNet = 0, maxRent = 0;
@@ -107,7 +107,7 @@ test('逐步落点与普通36面的必然、可能，均和规则逐骰逐路线
     for (let step = 1; step <= 6; step++) {
       checkLandings(preview.逐步落点[step-1],outcomes(act(state,'use-compass-'+step).state));
     }
-    assert.deepEqual(preview,modelView(view({...state,seed:3456})).骰面速查,'不读未来骰点或事件');
+    assert.deepEqual(preview,view({...state,seed:3456}).骰面速查,'不读未来骰点或事件');
   }
 });
 
@@ -119,7 +119,7 @@ test('连铺和抵租券按整段结算，实付、出局和可收购价与实�
   assert.equal(plot.buyoutPrice,300);
   for (const [cash,credit] of [[400,20],[358,20],[357,20],[25,20],[58,20],[25,90]]) {
     Object.assign(state.players[1],{cash,rentCredit:credit});
-    const row = modelView(view(state)).骰面速查.逐步落点[1];
+    const row = modelView(view(state)).骰面速查.遥控落点[1];
     const after = act(state,'use-compass-2').state;
     const paid = cash - after.players[1].cash;
     const covered = credit - after.players[1].rentCredit;
@@ -137,7 +137,7 @@ test('捷径先扣路费，无法再走时停在岔口；负面事件只提示�
   const state = whaleAt(6,18);
   for (const cash of [17,18,19,50]) {
     state.players[1].cash = cash;
-    const row = modelView(view(state)).骰面速查.逐步落点[0];
+    const row = modelView(view(state)).骰面速查.遥控落点[0];
     const rolled = act(state,'use-compass-1').state;
     if (cash < 18) {
       assert.equal(rolled.lastLanding,7);
@@ -159,7 +159,7 @@ test('捷径先扣路费，无法再走时停在岔口；负面事件只提示�
 test('领码头营业款后可付租并收购，落集市时先算到账收入再列补货', () => {
   const pier = whaleAt(23,1);
   pier.players[1].pierBonus = 58;
-  const row = modelView(view(pier)).骰面速查.逐步落点[1];
+  const row = modelView(view(pier)).骰面速查.遥控落点[1];
   const crossed = act(pier,'use-compass-2').state;
   assert.equal(row,'1 码头+149（含本席券58） 向0号实付租10 落地余140 可收购110→余30');
   assert.equal(crossed.players[1].cash,140);
@@ -167,7 +167,7 @@ test('领码头营业款后可付租并收购，落集市时先算到账收入�
 
   const state = whaleAt(5,10,18);
   state.players[1].marketBonus = 70;
-  const marketRow = modelView(view(state)).骰面速查.逐步落点[0];
+  const marketRow = modelView(view(state)).骰面速查.遥控落点[0];
   const market = act(state,'use-compass-1').state;
   assert.equal(marketRow,'6 集市+108（含本席券70） 落地余118 可补骰24→余94');
   assert.equal(market.players[1].cash,118);
@@ -181,7 +181,7 @@ test('领码头营业款后可付租并收购，落集市时先算到账收入�
 test('到了岔口只报接下来两条路的收支，已领的码头款不重复计入', () => {
   const state = whaleAt(23,1);
   const seed = allFaces().get('4,4');
-  const before = modelView(view(state)).骰面速查.逐步落点[7];
+  const before = view(state).骰面速查.逐步落点[7];
   assert.ok(before.every(option => option.includes('码头+91')));
   const atFork = act({...state,seed},'roll').state;
   assert.equal(atFork.phase,'route');
@@ -206,7 +206,7 @@ test('本席有无券均标明持有人，渡船、夜市领款及补骰由同�
     const atFork = act(state,'use-compass-4').state;
     const landing = act(atFork,'ferry').state;
     const restock = act(landing,'stock-compass').state;
-    const options = summary.骰面速查.逐步落点[3];
+    const options = summary.骰面速查.遥控落点[3];
     assert.deepEqual(modelView(view(atFork)).路线收支,options);
     assert.equal(options[0],'10 落地余154 可开100→余54');
     const income = 38 + bonus;

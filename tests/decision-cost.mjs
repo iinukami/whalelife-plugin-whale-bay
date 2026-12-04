@@ -27,6 +27,7 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
     state.players[1].position = 6;
   }
   if (scenario === 'empty-bag') state.players[1].inventory.compass = 0;
+  if (scenario === 'wish') state.players[0].position = 12;
   if (scenario === 'rival') state.shops[5] = {owner:0, level:1};
   if (scenario === 'at-shop') state = act(state,'roll').state;
   const id = randomUUID(), at = new Date().toISOString();
@@ -251,9 +252,10 @@ test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可�
     const path = join(root,'plugins/games/data/matches',id+'.json');
     const snapshot = await readFile(path);
     const initial = JSON.parse(snapshot).view;
+    assert.equal(initial.骰面速查.逐步落点.length,12,'完整盘面保留普通骰全部落点');
     const rolls = [];
-    for (const action of ['roll','use-compass-5']) {
-      if (action === 'use-compass-5') await writeFile(path,snapshot);
+    for (const action of ['roll','use-compass-5','use-compass-5@5']) {
+      if (action !== 'roll') await writeFile(path,snapshot);
       let requests = 0;
       app.llm.chat = async ({messages}) => {
         requests++;
@@ -264,8 +266,8 @@ test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可�
         assert.deepEqual(table.view.actions.map(choice => choice.id),initial.actions.map(choice => choice.id));
         const preview = table.view.骰面速查;
         assert.ok(preview,'风险摘要已经送达作决定的模型');
-        assert.equal(preview.逐步落点.length,12);
-        assert.match(preview.逐步落点[4],/^5 落地余320 可开85→余235/u);
+        assert.equal(preview.遥控落点.length,6);
+        assert.match(preview.遥控落点[4],/^5 落地余320 可开85→余235/u);
         assert.equal(preview.普通平均净现金.length,2);
         assert.ok(Number.isFinite(preview.普通最高实付租));
         rolls.push({preview,actions:table.view.actions});
@@ -277,10 +279,106 @@ test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可�
       assert.equal(match.view.players[1].inventory.compass,action === 'roll' ? 1 : 0);
       assert.equal(match.view.board[5].owner,1);
       assert.equal(match.view.players[1].cash,235);
+      assert.equal(match.view.players[1].purchaseTarget,undefined);
       if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.equal(requests,1);
     }
-    assert.equal(rolls.length,2);
+    assert.equal(rolls.length,3);
     assert.deepEqual(rolls[0],rolls[1]);
+    assert.deepEqual(rolls[0],rolls[2]);
+  }));
+
+test('鲸鲸随掷骰记下购地心愿，重载后可改目标、取消或在店前改主意', {timeout:90000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json,root} = host, session = await app.sessions.current();
+    const id = await putAtWhaleTurn(host,session,'wish');
+    const path = join(root,'plugins/games/data/matches',id+'.json');
+    const responses = [], decisions = [];
+    let calls = 0;
+    app.llm.chat = async ({messages}) => {
+      calls++;
+      const table = readModelTable(messages);
+      if (!table) return requestModelTable();
+      const decide = responses.shift();
+      assert.ok(decide,'记住目标不应增加一次模型决策');
+      decisions.push(table.view.phase);
+      const answer = decide(table);
+      assert.ok(table.view.actions.some(option => option.id === answer.action),answer.action+' 应为合法行动');
+      return reply(answer);
+    };
+    responses.push(table => {
+      assert.equal(table.view.购地心愿?.格,undefined);
+      return {action:'roll@13',say:'我想开海图书局。'};
+    }, table => {
+      assert.equal(table.view.phase,'buy');
+      return {action:'pass'};
+    });
+    const first = await resumeAndRead(json,id);
+    assert.deepEqual(decisions,['roll','buy']);
+    assert.equal(first.moves[0].view.players[1].purchaseTarget,13);
+    assert.equal(first.view.board[5].owner,null);
+    assert.ok(first.events.some(event => event.kind === 'chat' && event.seat === 1 && event.text === '我想开海图书局。'));
+    assert.equal(first.view.players[0].purchaseTarget,undefined);
+    const saved = await readFile(path);
+    assert.equal(JSON.parse(saved).state.players[1].purchaseTarget,13,'心愿和棋局一起持久化');
+
+    // The human can buy the whale's target before its next turn.
+    for (const branch of ['买','留着以后买','取消']) {
+      if (branch !== '买') await writeFile(path,saved);
+      await app.runtime.action('games','reload');
+      const baseMove = first.moves.length;
+      responses.push(table => {
+        assert.equal(table.view.phase,'roll');
+        const target = table.viewIsSummary ? table.view.购地心愿?.格 : table.view.players[1].purchaseTarget;
+        assert.equal(target,13,'下一轮仍看到自己上一轮选的店');
+        if (table.viewIsSummary) {
+          const goal = table.view.购地心愿;
+          if (branch === '留着以后买') {
+            assert.equal(goal.收购价,190);
+            assert.deepEqual(goal.走法,[{路线:'直达',落地余:302,买后余:112,普通点数:[8]}],'新业主收租后才可出价');
+          } else {
+            assert.equal(goal.开店价,95);
+            assert.deepEqual(goal.走法,[{路线:'直达',落地余:320,买后余:225,普通点数:[8]}]);
+          }
+        }
+        return {action:branch === '取消' ? 'roll@clear' : 'use-compass-2@7'};
+      });
+      if (branch !== '取消') responses.push(table => {
+        assert.equal(table.view.phase,'buy');
+        if (table.viewIsSummary) {
+          assert.equal(table.view.购地心愿.已到店,true);
+          assert.equal(table.view.购地心愿.买后余,240);
+        }
+        return {action:branch === '买' ? 'buy' : 'pass'};
+      });
+      // In the clear branch this save's ordinary dice reach the public pier shelter (tile 15).
+      for (const action of ['use-compass-1',branch === '留着以后买' ? 'buy' : 'pass']) {
+        const {match} = await json(api+'?id='+id);
+        assert.equal(match.view.current,0);
+        assert.ok(!match.view.actions.some(option => option.id.includes('@')),'普通玩家的操作不混入鲸鲸的目标');
+        await json(api,{op:'action',id,version:match.version,action});
+      }
+      await waitForIdle(json);
+      const {match} = await json(api+'?id='+id);
+      const moves = match.moves.slice(baseMove).filter(move => move.seat === 1);
+      checkMoves(moves.slice(0,1),match.moves[baseMove + 1].view,[branch === '取消' ? 'roll@clear' : 'use-compass-2@7']);
+      assert.equal(moves[0].view.players[1].purchaseTarget,branch === '取消' ? undefined : 7);
+      assert.equal(match.view.players[1].purchaseTarget,branch === '留着以后买' ? 7 : undefined);
+      if (branch !== '取消') {
+        assert.equal(moves[0].view.board[7].owner,null,'想要这间店仍需实际确认买下');
+        assert.equal(moves[1].automatic,undefined);
+        assert.equal(match.view.board[7].owner,branch === '买' ? 1 : null);
+      }
+      assert.equal(responses.length,0);
+    }
+    const other = await putAtWhaleTurn(host,session,'planned');
+    responses.push(table => {
+      assert.equal(table.view.购地心愿?.格,undefined,'同会话另一桌不继承心愿');
+      return {action:'roll',say:'这局的鱼丸摊也有意思。'};
+    }, () => ({action:'pass'}));
+    const separate = await resumeAndRead(json,other);
+    assert.equal(separate.view.players[1].purchaseTarget,undefined,'单纯桌聊不会替鲸鲸设目标');
+    assert.equal(responses.length,0);
+    if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.equal(calls,decisions.length);
   }));
 
 test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在岔口询问', {timeout:90000}, () =>
@@ -291,9 +389,11 @@ test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在�
     const snapshot = await readFile(path), initial = JSON.parse(snapshot).view;
     const request = '到了岔口请沿街走。';
     const landings = [];
-    for (const scenario of ['预选渡船','到岔口选渡船','到岔口选沿街','被插话','普通骰']) {
+    for (const scenario of ['预选渡船','带心愿预选渡船','到岔口选渡船','到岔口选沿街','被插话','普通骰']) {
       if (scenario !== '预选渡船') await writeFile(path,snapshot);
-      const diceAction = scenario === '普通骰' ? 'roll' : 'use-compass-4';
+      let diceAction = 'use-compass-4';
+      if (scenario === '普通骰') diceAction = 'roll@13';
+      if (scenario === '带心愿预选渡船') diceAction = 'use-compass-4@10';
       const deferred = scenario.startsWith('到岔口');
       const freshRoute = ['到岔口选沿街','被插话','普通骰'].includes(scenario) ? 'street' : 'ferry';
       const phases = [];
@@ -321,7 +421,7 @@ test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在�
       };
       const match = await resumeAndRead(json,id);
       if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.ok(offered,'当前父插件应提供遥控选路计划');
-      const planned = Boolean(offered && scenario === '预选渡船');
+      const planned = Boolean(offered && ['预选渡船','带心愿预选渡船'].includes(scenario));
       const route = planned ? 'ferry' : freshRoute;
       checkMoves(match.moves,initial,[diceAction,route,'pass']);
       assert.deepEqual(phases,['roll',...(planned ? [] : ['route']),route === 'ferry' ? 'market' : 'buy']);
@@ -332,7 +432,8 @@ test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在�
         assert.equal(match.events.find(e => e.seq === fork.seq).planFromSeq,roll.seq);
       }
       assert.equal(transaction.automatic,undefined,'补骰或买店仍要另外决定');
-      if (route === 'ferry') landings.push(fork.view);
+      if (scenario === '带心愿预选渡船') assert.equal(fork.view.players[1].purchaseTarget,10);
+      else if (route === 'ferry') landings.push(fork.view);
     }
     assert.equal(landings.length,2);
     assert.deepEqual(landings[0],landings[1],'提前和分步选择同一渡船有相同落点、收支和道具数量');

@@ -65,7 +65,8 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
     app.llm.chat = async request => {
       const result = readModelTable(request.messages);
       if (!result) return requestModelTable();
-      return {text:JSON.stringify({action:result.view.actions[0].id}), toolCalls:[], usage:{}};
+      const action = result.view.phase === 'roll' ? 'roll@13' : result.view.actions[0].id;
+      return {text:JSON.stringify({action}), toolCalls:[], usage:{}};
     };
 
     const initial = await json(api);
@@ -94,6 +95,7 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       assert.ok(!status.busy && !status.error, status.error);
       const final = status.active;
       assert.equal(final.view.round, 2);
+      assert.equal(final.view.players[1].purchaseTarget,13);
       const frames = final.view.trail;
       assert.deepEqual(frames.filter(f => f.move?.roll).map(f => f.seat), [0,1,2,3]);
       assert.equal(frames.filter(f => f.shop).length, 2);
@@ -112,7 +114,12 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       assert.ok(browsed.every(e => e.camera === 'browse'));
       assert.deepEqual(browsed[1].scroll, browsed[0].scroll, '手动查看时不抢镜头');
       await map.getByRole('button', {name:'回到行动者'}).click();
+      await page.locator('#chat-tools').click();
+      const whaleInfo = page.locator('#info-roster li').nth(1);
+      assert.doesNotMatch(await whaleInfo.textContent(), /想买/, '早先的走棋画面不能提前显示鲸鲸稍后才选的目标');
       await page.waitForFunction(() => window.motion.includes(false), undefined, {timeout:35000});
+      assert.match(await whaleInfo.textContent(), /想买海图书局/);
+      await page.locator('#close-dialog').click();
       assert.equal(await map.getAttribute('data-camera'), 'follow');
 
       const {walk, motion} = await page.evaluate(() => ({walk:window.walk,motion:window.motion}));

@@ -619,7 +619,7 @@ test('只给唯一的普通骰或保留现金标明机械动作，背包、购�
   assert.ok(view(state).actions.every(action => !action.forced));
   state.phase = 'buyout';
   state.shops[1] = {owner:0,level:1};
-  assert.deepEqual(ids(state),['buyout','pass']);
+  assert.deepEqual(ids(state),['buyout','pass','pass@1']);
   assert.ok(view(state).actions.every(action => !action.forced));
   state.phase = 'event';
   state.eventId = 'radio';
@@ -660,14 +660,15 @@ test('遥控骰可选定紧接的沿街或捷径，普通骰和未授权的岔�
     const before = view(state), offered = turnPlanSpec(before,{seat:1});
     const eligible = [1,2,3,4,5,6].filter(n => from + n > junction);
     assert.deepEqual(offered.compassRoute.steps,eligible);
-    assert.deepEqual(before.actions.map(a => a.id),['roll', ...[1,2,3,4,5,6].map(n => `use-compass-${n}`)]);
+    assert.deepEqual(before.actions.filter(a => !a.id.includes('@')).map(a => a.id),
+      ['roll', ...[1,2,3,4,5,6].map(n => `use-compass-${n}`)]);
     if (round === 11) assert.ok(offered.eligibleTiles.includes(5),'不同骰法可选择已有的空铺买入授权');
     for (const action of before.actions.map(a => a.id)) {
       const fork = act(state,action).state, after = view(fork);
       for (const route of ['street',shortcut]) {
         const plan = {kind:'compass-route',route};
         const decision = resolveTurnPlan(before,after,{seat:1,action,plan});
-        if (!eligible.some(n => action === `use-compass-${n}`)) assert.equal(decision,null);
+        if (!eligible.some(n => action.split('@')[0] === `use-compass-${n}`)) assert.equal(decision,null);
         else {
           assert.equal(decision,route);
           const landing = act(fork,decision).state;

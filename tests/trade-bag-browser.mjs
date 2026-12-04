@@ -192,6 +192,12 @@ test('中央掷骰、遥控骰、连铺收租和收购即时展示', {timeout:80
       assert.deepEqual(transferred.players.map(p => p.shopCount), [1,1]);
       await page.getByRole('button', {name:'在地图上查看你的 1 家店铺'}).waitFor();
       assert.equal(await roll.isVisible(), false, '对手行动时中央掷骰隐藏');
+      await page.locator('#bag-open').click();
+      const steps = bag.locator('select[aria-label="遥控骰步数"]');
+      assert.deepEqual(await steps.locator('option').evaluateAll(options => options.map(option => option.value)),
+        [1,2,3,4,5,6].map(step => 'use-compass-' + step));
+      assert.ok(await steps.isDisabled());
+      await page.locator('#close-dialog').click();
 
       opponent.resolve();
       await roll.waitFor();
