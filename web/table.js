@@ -588,8 +588,8 @@ function noteRow(match, event) {
   row.dataset.kind = event.kind;
   const round = element('small', event.phase === 'postgame' ? '局后' : '第 ' + event.round + ' 轮');
   if (event.kind === 'action' && event.automatic === 'plan') {
-    const planned = element('span', '按计划开店', 'note-plan');
-    planned.title = '落点和金额符合鲸鲸掷骰前给出的购买条件。';
+    const planned = element('span', '按鲸鲸的计划', 'note-plan');
+    planned.title = '鲸鲸在上一步已授权，条件满足后执行。';
     round.append(planned);
   }
   if (chat) {

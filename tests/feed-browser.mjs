@@ -112,7 +112,7 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       });
       await page.goto(origin + table);
       const notes = page.locator('#notes'), all = page.locator('#notes-all');
-      await notes.getByText('按计划开店',{exact:true}).waitFor();
+      await notes.getByText('按鲸鲸的计划',{exact:true}).waitFor();
       const input = page.getByRole('textbox', {name:'本桌公开消息'});
       await page.waitForFunction(() => document.querySelector('#notes .note-chat') || !document.querySelector('#notice').hidden,
         undefined, {timeout:10000}).catch(error => { throw Error(errors.join('\n') || error.message); });

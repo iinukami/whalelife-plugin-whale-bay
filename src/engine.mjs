@@ -3,6 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { randomBytes } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   board, districts, rounds, soloTarget, startingCash, maxBots, news, routes, items,
   basePierIncome, pierIncomePerLevel, baseMarketIncome, marketIncomePerLevel,
@@ -146,20 +147,21 @@ function landingPreview(desk, player, income, approach, path, fare = 0) {
   const approachPier = approach.includes(0);
   const beforeFare = player.cash + (approachPier ? income.经过码头 : 0);
   const charges = [];
-  if (approachPier) charges.push('码头+' + income.经过码头);
+  const pierReceipt = '码头+' + income.经过码头 + (player.pierBonus ? `（含本席券${player.pierBonus}）` : '');
+  if (approachPier) charges.push(pierReceipt);
   if (fare) charges.push('路费-' + fare);
   if (fare && beforeFare === fare) {
     const junction = approach.at(-1) ?? player.position;
-    return { text:[junction, ...charges, '出局'].join(' '), pier:approachPier,
+    return { text:[junction, ...charges, '岔口余0', '出局'].join(' '), pier:approachPier,
       paid:0, canOpen:false, event:false, cashChange:-player.cash };
   }
   const crossedPier = path.includes(0);
-  if (crossedPier) charges.push('码头+' + income.经过码头);
+  if (crossedPier) charges.push(pierReceipt);
   let cash = beforeFare - fare + (crossedPier ? income.经过码头 : 0);
   const tile = desk.board[path.at(-1)];
-  let paid = 0, canOpen = false;
+  let paid = 0, canOpen = false, purchase = '';
   function offer(label, price) {
-    if (cash >= price) charges.push('可' + label + price + (cash === price ? '（付清出局）' : ''));
+    if (cash >= price) purchase = `可${label}${price}→余${cash - price}` + (cash === price ? '（付清出局）' : '');
   }
   if (tile.kind === 'shop') {
     if (tile.owner == null) {
@@ -175,23 +177,25 @@ function landingPreview(desk, player, income, approach, path, fare = 0) {
       const settlement = payRent(cash, desk.players[tile.owner].cash, due - credit);
       cash = settlement.payerCash;
       paid = settlement.paid;
-      charges.push('实付租' + paid);
-      if (credit) charges.push('券抵' + credit);
-      if (cash === 0) charges.push('出局');
-      else if (tile.buyoutPrice != null) offer('收购', tile.buyoutPrice);
+      charges.push(`向${tile.owner}号实付租${paid}`);
+      if (credit) charges.push('本席券抵' + credit);
+      if (cash > 0 && tile.buyoutPrice != null) offer('收购', tile.buyoutPrice);
     }
   } else if (tile.kind === 'market') {
     cash += income.落在集市;
-    charges.push('集市+' + income.落在集市);
+    charges.push('集市+' + income.落在集市 + (player.marketBonus ? `（含本席券${player.marketBonus}）` : ''));
     offer('补骰', items[0].price);
   } else if (tile.kind === 'event') {
-    charges.push('事件待揭');
+    charges.push(`抽牌前余${cash} 事件待揭`);
     const possibleLoss = eventDeck(tile.id, desk.players.length).reduce((loss, card) =>
       card.offer ? loss : Math.max(loss, -card.cash - (card.perShop ?? 0) * player.shopCount), 0);
     if (possibleLoss) {
       charges.push('可能支出' + Math.min(cash, possibleLoss) + (cash <= possibleLoss ? '并出局' : ''));
     }
   }
+  if (tile.kind !== 'event') charges.push('落地余' + cash);
+  if (purchase) charges.push(purchase);
+  if (cash === 0) charges.push('出局');
   return { text:[tile.id, ...charges].join(' '), pier:approachPier || crossedPier,
     paid, canOpen, event:tile.kind === 'event', cashChange:cash - player.cash };
 }
@@ -226,7 +230,7 @@ function dicePreview(desk, player, route, income) {
     if (choices.length > 1) forks += weight;
   }
   return {
-    读法:'逐步落点按1至12步列格号与收支，遥控自选前6项。普通骰2至12步各占1/2/3/4/5/6/5/4/3/2/1份，共36份。并列为[沿街,付费捷径]，到岔口再选。普通36给[每条路线都发生,至少一条发生]的份数。平均净现金是当步现金增减的上下界，未计随机事件和自选交易。',
+    读法:'逐步落点按1至12步列格号与本席收支，遥控自选前6项。普通骰2至12步各占1/2/3/4/5/6/5/4/3/2/1份，共36份。并列为[沿街,付费捷径]。普通36给[每条路线都发生,至少一条发生]的份数。平均净现金是当步现金增减的上下界，未计随机事件和自选交易。',
     普通36:{
       付租:range(stop => stop.paid > 0), 可开店:range(stop => stop.canOpen), 领码头款:range(stop => stop.pier),
       事件:range(stop => stop.event), 遇岔:forks,
@@ -325,8 +329,12 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   const { board: tiles, players, phase, routeChoice } = publicView;
   const settled = publicView.finished || mode === 'postgame' || mode === 'reflection';
   const legacyTurn = mode === 'turn' && !settled && publicView.items?.some(item => item.id === 'wind');
+  const player = players[seat];
+  const whaleChoice = mode === 'turn' && !settled && seat === publicView.current && player?.role === 'whale' &&
+    !legacyTurn && publicView.items?.some(item => item.id === 'compass') && publicView.actions?.length > 1;
+  const showWallets = whaleChoice && ['roll', 'route', 'market'].includes(phase);
   const summary = {
-    席况字段:'按席号排列：[所在格,现金,净资产,遥控骰数]，末尾若有对象为未兑现的券。现金扣光即出局，店铺清空。',
+    席况字段:'每席依次列出所在格、现金、净资产、遥控骰数，末项如有为该席未兑券。本席收入已含本席加收券。现金归零出局，店铺清空。',
   };
   if (publicView.soloTarget) summary.单人净资产目标 = publicView.soloTarget;
   // Put the relatively stable board before positions, balances and the new turn.
@@ -341,10 +349,15 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   }
   summary.phase = phase;
   if (legacyTurn) summary.旧桌续玩 = '行动栏仍为上次保存的快照。顺风骰和掷骰前补货已退役。点旧收购要约只更新报价，按新价确认才付款。';
-  summary.席况 = players.map(player => {
+  summary.席况 = players.map((player, index) => {
     const row = [player.position, player.cash, player.netWorth, player.inventory?.compass ?? 0];
-    const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0);
-    if (credits.length) row.push(Object.fromEntries(credits.map(([key, name]) => [name, player[key]])));
+    const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0)
+      .map(([key, name]) => [name, player[key]]);
+    if (showWallets) {
+      const name = player.name === '你' ? '玩家' : player.name;
+      const holder = `${index}号${name}${index === seat ? '（本席）' : ''}`;
+      row.push({[holder]:credits.length ? Object.fromEntries(credits) : '无券'});
+    } else if (credits.length) row.push(Object.fromEntries(credits));
     return row;
   });
   const eliminated = players.filter(player => player.eliminated).map(player => player.seat);
@@ -362,7 +375,6 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
     return summary;
   }
 
-  const player = players[seat];
   if (player) {
     const levels = tiles.reduce((total, tile) => total + (tile.owner === seat ? tile.level : 0), 0);
     summary.本席收入 = {
@@ -371,8 +383,6 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
     };
   }
   const open = publicView.routes?.find(route => route.open);
-  const whaleChoice = mode === 'turn' && seat === publicView.current && player?.role === 'whale' &&
-    !legacyTurn && publicView.items?.some(item => item.id === 'compass') && publicView.actions?.length > 1;
   if (open) {
     summary.捷径 = { 名:open.name, 从:open.from, 到:open.to, 费:open.fare };
     if (whaleChoice && phase === 'roll' && publicView.actions.some(action => action.id === 'roll') &&
@@ -406,8 +416,22 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   return summary;
 }
 
-// Show the option only when an affordable empty shop can be reached directly.
-// This uses public movement ranges, never the next throw or the random seed.
+// Offer a route only for the fixed steps that reach a paid junction with steps
+// left. An intermediate pier payment always gets a fresh decision at the fork.
+function compassJunction(desk, player) {
+  const route = desk.routes?.find(option => option.open);
+  if (!route || !player.inventory?.compass || player.cash < route.fare ||
+      !desk.items?.some(item => item.id === 'compass') || desk.items.some(item => item.id === 'wind')) return null;
+  const size = desk.board.length;
+  const distance = (route.from - player.position + size) % size;
+  const steps = desk.actions.filter(option => /^use-compass-[1-6]$/.test(option.id))
+    .map(option => Number(option.id.at(-1))).filter(step => step > distance);
+  if (!steps.length) return null;
+  const approach = walkBoard(player.position, distance, size).path;
+  return approach.includes(0) ? null : {route, steps, approach};
+}
+
+// Use only open information when offering the optional next action.
 export function turnPlanSpec(publicView, { seat } = {}) {
   const player = publicView?.players?.[seat];
   if (publicView?.phase !== 'roll' || publicView.current !== seat || player?.role !== 'whale') return null;
@@ -418,14 +442,45 @@ export function turnPlanSpec(publicView, { seat } = {}) {
   const limit = Math.min(player.position + max, fork?.from ?? publicView.board.length - 1);
   const eligibleTiles = publicView.board.slice(player.position + min, limit + 1)
     .filter(tile => tile.kind === 'shop' && tile.owner === null && tile.price < player.cash).map(tile => tile.id);
-  if (!eligibleTiles.length) return null;
-  return {
+  const buy = eligibleTiles.length ? {
     eligibleTiles,
     format:'可选 plan 为 {kind:"buy-empty",tiles:[格号] 或 "any",maxPrice:最高开价,keepCash:买后最低现金}。两个金额自己决定，均为非负整数。仅在本次普通骰或遥控骰直接落到约定空店并满足全部条件时开店。可省略计划，未匹配时会再问你。',
-  };
+  } : null;
+  const forkPlan = compassJunction(publicView, player);
+  if (!forkPlan) return buy;
+  const {steps, route} = forkPlan;
+  return {...buy, compassRoute:{steps,
+    format:`若遥控走其中一个步数且已选好路线，可附 plan:{kind:"compass-route",route:"street"} 沿街，或将 route 填 "${route.id}" 走${route.name}。省略 plan 即到岔口再决定。`,
+  }};
+}
+
+function resolveCompassRoute(before, after, {seat, action, plan}) {
+  if (Object.keys(plan).length !== 2 || !/^use-compass-[1-6]$/.test(action) ||
+      before?.phase !== 'roll' || after?.phase !== 'route' || before.current !== seat || after.current !== seat ||
+      before.finished || after.finished || before.round !== after.round || after.seq !== before.seq + 1) return null;
+  const player = before.players[seat], step = Number(action.at(-1));
+  if (player?.role !== 'whale') return null;
+  const fork = compassJunction(before, player);
+  if (!fork || !fork.steps.includes(step) || !['street',fork.route.id].includes(plan.route)) return null;
+  const {route, approach} = fork;
+  const remaining = step - approach.length;
+  const {street, shortcut} = routePaths(route, remaining, before.board.length);
+  const choice = {routeId:route.id, remaining, streetTo:street.at(-1), shortcutTo:shortcut.at(-1)};
+  const frame = after.trail?.at(-1);
+  if (frame?.seq !== after.seq || frame.seat !== seat || frame.round !== before.round || frame.event ||
+      frame.cashSteps?.length || frame.cashChanges?.length || frame.move?.kind !== 'roll' ||
+      frame.move.from !== player.position || !isDeepStrictEqual(frame.move.path,approach) ||
+      !isDeepStrictEqual(frame.move.dice,[step]) || !isDeepStrictEqual(after.dice,[step]) ||
+      after.diceSeat !== seat || after.lastLanding !== route.from || !isDeepStrictEqual(after.routeChoice,choice) ||
+      !isDeepStrictEqual(before.routes,after.routes) || !isDeepStrictEqual(before.board,after.board) ||
+      !isDeepStrictEqual(after.actions.map(option => option.id),['street',route.id])) return null;
+  const atFork = {...player, position:route.from, inventory:{...player.inventory,compass:player.inventory.compass - 1}};
+  const expectedPlayers = before.players.map((p,index) => index === seat ? atFork : p);
+  return isDeepStrictEqual(after.players,expectedPlayers) ? plan.route : null;
 }
 
 export function resolveTurnPlan(before, after, { seat, action, plan } = {}) {
+  if (plan?.kind === 'compass-route') return resolveCompassRoute(before,after,{seat,action,plan});
   if (!plan || plan.kind !== 'buy-empty' || Object.keys(plan).length !== 4 ||
       !Number.isSafeInteger(plan.maxPrice) || plan.maxPrice < 0 ||
       !Number.isSafeInteger(plan.keepCash) || plan.keepCash < 0) return null;

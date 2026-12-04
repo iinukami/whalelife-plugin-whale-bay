@@ -84,6 +84,14 @@ test('逐步落点与普通36面的必然、可能，均和规则逐骰逐路线
       checkLandings(preview.逐步落点[dice[0]+dice[1]-1],endings);
       if (rolled.phase === 'route') counts.遇岔++;
       const results = endings.map(end => actualFacts(end,state));
+      const row = preview.逐步落点[dice[0]+dice[1]-1];
+      for (const [index,actual] of results.entries()) {
+        const text = Array.isArray(row) ? row[index] : row;
+        const balance = text.match(/(抽牌前|落地|岔口)余(\d+)/u);
+        assert.ok(balance,text);
+        assert.equal(Number(balance[2]),state.players[state.current].cash + actual.net,text);
+        assert.equal(balance[1] === '抽牌前',actual.事件,text);
+      }
       const nets = results.map(result => result.net);
       minNet += Math.min(...nets);
       maxNet += Math.max(...nets);
@@ -115,10 +123,11 @@ test('连铺和抵租券按整段结算，实付、出局和可收购价与实�
     const after = act(state,'use-compass-2').state;
     const paid = cash - after.players[1].cash;
     const covered = credit - after.players[1].rentCredit;
-    assert.ok(row.includes('实付租' + paid + ' 券抵' + covered),row);
+    assert.ok(row.includes('向0号实付租' + paid + ' 本席券抵' + covered),row);
     assert.equal(covered,Math.min(78,credit));
     assert.equal(paid,Math.min(78-covered,cash));
     assert.equal(row.includes('可收购300'),after.phase === 'buyout',row);
+    if (after.phase === 'buyout') assert.ok(row.includes('可收购300→余' + (after.players[1].cash - 300)),row);
     assert.equal(row.includes('付清出局'),after.players[1].cash === 300,row);
     assert.equal(row.endsWith(' 出局'),Boolean(after.players[1].eliminated),row);
   }
@@ -133,16 +142,16 @@ test('捷径先扣路费，无法再走时停在岔口；负面事件只提示�
     if (cash < 18) {
       assert.equal(rolled.lastLanding,7);
       assert.equal(rolled.phase,'roll');
-      assert.equal(row,'7 开80不足');
+      assert.equal(row,'7 开80不足 落地余17');
       continue;
     }
     const shortcut = act(rolled,'ferry').state;
     assert.equal(shortcut.players[1].position,cash === 18 ? 6 : 15);
     if (cash === 18) {
-      assert.equal(row[1],'6 路费-18 出局');
+      assert.equal(row[1],'6 路费-18 岔口余0 出局');
       assert.equal(shortcut.players[1].eliminated,true);
     } else {
-      assert.equal(row[1],'15 路费-18 事件待揭 可能支出' + (cash === 19 ? '1并出局' : '18'));
+      assert.equal(row[1],`15 路费-18 抽牌前余${cash-18} 事件待揭 可能支出` + (cash === 19 ? '1并出局' : '18'));
     }
   }
 });
@@ -152,7 +161,7 @@ test('领码头营业款后可付租并收购，落集市时先算到账收入�
   pier.players[1].pierBonus = 58;
   const row = modelView(view(pier)).骰面速查.逐步落点[1];
   const crossed = act(pier,'use-compass-2').state;
-  assert.equal(row,'1 码头+149 实付租10 可收购110');
+  assert.equal(row,'1 码头+149（含本席券58） 向0号实付租10 落地余140 可收购110→余30');
   assert.equal(crossed.players[1].cash,140);
   assert.equal(crossed.phase,'buyout');
 
@@ -160,7 +169,7 @@ test('领码头营业款后可付租并收购，落集市时先算到账收入�
   state.players[1].marketBonus = 70;
   const marketRow = modelView(view(state)).骰面速查.逐步落点[0];
   const market = act(state,'use-compass-1').state;
-  assert.equal(marketRow,'6 集市+108 可补骰24');
+  assert.equal(marketRow,'6 集市+108（含本席券70） 落地余118 可补骰24→余94');
   assert.equal(market.players[1].cash,118);
   const quote = modelView(view(market));
   const bought = act(market,'stock-compass').state.players[1];
@@ -179,9 +188,35 @@ test('到了岔口只报接下来两条路的收支，已领的码头款不重�
   assert.equal(atFork.players[1].cash,92);
   const fork = modelView(view(atFork));
   checkLandings(fork.路线收支,outcomes(atFork));
-  assert.deepEqual(fork.路线收支,['7 可开80','15 路费-18 事件待揭 可能支出18']);
+  assert.deepEqual(fork.路线收支,['7 落地余92 可开80→余12','15 路费-18 抽牌前余74 事件待揭 可能支出18']);
   assert.equal(fork.骰面速查,undefined);
   assert.equal(modelView(view(atFork),{mode:'chat'}).路线收支,undefined);
+});
+
+test('本席有无券均标明持有人，渡船、夜市领款及补骰由同一席结算', () => {
+  const state = whaleAt(6,154);
+  state.players[0].marketBonus = 152;
+  state.players[2].rentCredit = 68;
+  for (const bonus of [0,70]) {
+    state.players[1].marketBonus = bonus;
+    const desk = view(state), summary = modelView(desk);
+    assert.deepEqual(summary.席况[0].at(-1),{'0号玩家':{'下次出摊加收':152}});
+    assert.deepEqual(summary.席况[1].at(-1),{'1号鲸鲸（本席）':bonus ? {'下次出摊加收':bonus} : '无券'});
+    assert.deepEqual(summary.席况[2].at(-1),{'2号阿帆':{'可抵店费':68}});
+    const atFork = act(state,'use-compass-4').state;
+    const landing = act(atFork,'ferry').state;
+    const restock = act(landing,'stock-compass').state;
+    const options = summary.骰面速查.逐步落点[3];
+    assert.deepEqual(modelView(view(atFork)).路线收支,options);
+    assert.equal(options[0],'10 落地余154 可开100→余54');
+    const income = 38 + bonus;
+    assert.equal(options[1],`18 路费-18 集市+${income}${bonus ? '（含本席券70）' : ''} 落地余${landing.players[1].cash} 可补骰24→余${restock.players[1].cash}`);
+    assert.equal(landing.players[1].cash,174 + bonus);
+    assert.equal(restock.players[1].cash,150 + bonus);
+    assert.equal(landing.players[0].marketBonus,152);
+    assert.equal(landing.players[1].marketBonus,undefined);
+    assert.deepEqual(modelView(desk,{mode:'chat'}).席况[0].at(-1),{'下次出摊加收':152});
+  }
 });
 
 test('速查仅在鲸鲸本席有实际骰子选择时呈现', () => {

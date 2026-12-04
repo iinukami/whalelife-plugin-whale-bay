@@ -22,6 +22,10 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
   // Seed 1 reaches the bakery (85), seed 2 reaches a choice of routes.
   let state = newGame({inviteWhale:true, botCount:0}, scenario === 'junction' ? 2 : 1);
   state.current = 1;
+  if (scenario === 'compass-fork') {
+    state.round = 5;
+    state.players[1].position = 6;
+  }
   if (scenario === 'empty-bag') state.players[1].inventory.compass = 0;
   if (scenario === 'rival') state.shops[5] = {owner:0, level:1};
   if (scenario === 'at-shop') state = act(state,'roll').state;
@@ -261,7 +265,7 @@ test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可�
         const preview = table.view.骰面速查;
         assert.ok(preview,'风险摘要已经送达作决定的模型');
         assert.equal(preview.逐步落点.length,12);
-        assert.match(preview.逐步落点[4],/^5 可开85/u);
+        assert.match(preview.逐步落点[4],/^5 落地余320 可开85→余235/u);
         assert.equal(preview.普通平均净现金.length,2);
         assert.ok(Number.isFinite(preview.普通最高实付租));
         rolls.push({preview,actions:table.view.actions});
@@ -277,6 +281,61 @@ test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可�
     }
     assert.equal(rolls.length,2);
     assert.deepEqual(rolls[0],rolls[1]);
+  }));
+
+test('遥控可预选渡船，保留分步选路，新发言和普通骰仍在岔口询问', {timeout:90000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json,root} = host;
+    const id = await putAtWhaleTurn(host,await app.sessions.current(),'compass-fork');
+    const path = join(root,'plugins/games/data/matches',id+'.json');
+    const snapshot = await readFile(path), initial = JSON.parse(snapshot).view;
+    const request = '到了岔口请沿街走。';
+    const landings = [];
+    for (const scenario of ['预选渡船','到岔口选渡船','到岔口选沿街','被插话','普通骰']) {
+      if (scenario !== '预选渡船') await writeFile(path,snapshot);
+      const diceAction = scenario === '普通骰' ? 'roll' : 'use-compass-4';
+      const deferred = scenario.startsWith('到岔口');
+      const freshRoute = ['到岔口选沿街','被插话','普通骰'].includes(scenario) ? 'street' : 'ferry';
+      const phases = [];
+      let offered, posted = false;
+      app.llm.chat = async ({messages}) => {
+        const table = readModelTable(messages);
+        if (!table) return requestModelTable();
+        const phase = table.view.phase;
+        phases.push(phase);
+        if (phase === 'roll') {
+          offered = table.turnPlanSpec?.compassRoute;
+          if (offered) assert.deepEqual(offered.steps,[1,2,3,4,5,6]);
+          if (scenario === '被插话' && !posted) {
+            posted = true;
+            await json(api,{op:'chat',id,text:request,requestId:randomUUID()});
+          }
+          return reply({action:diceAction,...(!deferred && {plan:{kind:'compass-route',route:'ferry'}})});
+        }
+        if (phase === 'route') {
+          if (scenario === '被插话') assert.ok(table.events.some(e => e.text === request));
+          return reply({action:freshRoute});
+        }
+        assert.ok(['market','buy'].includes(phase));
+        return reply({action:'pass'});
+      };
+      const match = await resumeAndRead(json,id);
+      if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.ok(offered,'当前父插件应提供遥控选路计划');
+      const planned = Boolean(offered && scenario === '预选渡船');
+      const route = planned ? 'ferry' : freshRoute;
+      checkMoves(match.moves,initial,[diceAction,route,'pass']);
+      assert.deepEqual(phases,['roll',...(planned ? [] : ['route']),route === 'ferry' ? 'market' : 'buy']);
+      const [roll, fork, transaction] = match.moves;
+      assert.equal(fork.automatic,planned ? 'plan' : undefined);
+      if (planned) {
+        assert.equal(fork.planFromSeq,roll.seq);
+        assert.equal(match.events.find(e => e.seq === fork.seq).planFromSeq,roll.seq);
+      }
+      assert.equal(transaction.automatic,undefined,'补骰或买店仍要另外决定');
+      if (route === 'ferry') landings.push(fork.view);
+    }
+    assert.equal(landings.length,2);
+    assert.deepEqual(landings[0],landings[1],'提前和分步选择同一渡船有相同落点、收支和道具数量');
   }));
 
 test('Web 切换人格后，原桌保留受邀人格的模型，未绑人格的旧桌跟随当前邀请', {timeout:60000}, () =>

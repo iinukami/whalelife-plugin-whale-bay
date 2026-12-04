@@ -566,7 +566,7 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   assert.deepEqual(summary.地图[22], ['潮纹陶社',1,2,50,388]);
   assert.deepEqual(summary.地图[4], ['海盐冰室',75,14]);
   assert.deepEqual(summary.连铺.街段, [[1,2,32]]);
-  assert.deepEqual(summary.席况[1], [0,700,894,1,{'可抵店费':10}]);
+  assert.deepEqual(summary.席况[1], [0,700,894,1,{'1号鲸鲸（本席）':{'可抵店费':10}}]);
   assert.deepEqual(summary.本席收入, {经过码头:91, 落在集市:38});
   assert.deepEqual(summary.捷径, {名:'横湾渡船',从:6,到:15,费:18});
   assert.deepEqual(first, {...view(state),seed:'私有内容'});
@@ -649,6 +649,65 @@ test('鲸鲸自选骰子和开店条件，计划只办理同一回合的下一�
     assert.equal(bought.players[1].cash,startingCash-board[position].price);
     assert.equal(resolveTurnPlan(before,view(bought),{seat:1,action,plan}),null);
     assert.throws(() => act(bought,next), /当前不可用/);
+  }
+});
+
+test('遥控骰可选定紧接的沿街或捷径，普通骰和未授权的岔口仍分步决定', () => {
+  for (const [round,from,junction,shortcut] of [[5,6,6,'ferry'],[11,4,6,'ferry'],[6,15,18,'bridge']]) {
+    const state = newGame(duel,1);
+    Object.assign(state,{current:1,round});
+    state.players[1].position = from;
+    const before = view(state), offered = turnPlanSpec(before,{seat:1});
+    const eligible = [1,2,3,4,5,6].filter(n => from + n > junction);
+    assert.deepEqual(offered.compassRoute.steps,eligible);
+    assert.deepEqual(before.actions.map(a => a.id),['roll', ...[1,2,3,4,5,6].map(n => `use-compass-${n}`)]);
+    if (round === 11) assert.ok(offered.eligibleTiles.includes(5),'不同骰法可选择已有的空铺买入授权');
+    for (const action of before.actions.map(a => a.id)) {
+      const fork = act(state,action).state, after = view(fork);
+      for (const route of ['street',shortcut]) {
+        const plan = {kind:'compass-route',route};
+        const decision = resolveTurnPlan(before,after,{seat:1,action,plan});
+        if (!eligible.some(n => action === `use-compass-${n}`)) assert.equal(decision,null);
+        else {
+          assert.equal(decision,route);
+          const landing = act(fork,decision).state;
+          const target = route === 'street' ? after.routeChoice.streetTo : after.routeChoice.shortcutTo;
+          assert.equal(landing.players[1].position,target);
+          assert.equal(resolveTurnPlan(before,view(landing),{seat:1,action,plan}),null);
+        }
+      }
+      assert.equal(resolveTurnPlan(before,after,{seat:1,action}),null);
+    }
+    const legacy = {...before,items:[{id:'wind'},{id:'compass'}]};
+    assert.equal(turnPlanSpec(legacy,{seat:1})?.compassRoute,undefined);
+    state.players[1].inventory.compass = 0;
+    assert.equal(turnPlanSpec(view(state),{seat:1})?.compassRoute,undefined);
+    state.players[1].inventory.compass = 1;
+    state.players[1].cash = 5;
+    assert.equal(turnPlanSpec(view(state),{seat:1})?.compassRoute,undefined);
+  }
+});
+
+test('遥控选路授权须匹配真实骰点、岔口、可选落点及当前财产', () => {
+  const state = newGame(duel,1);
+  state.current = 1;
+  state.players[1].position = 5;
+  const action = 'use-compass-4', plan = {kind:'compass-route',route:'ferry'};
+  const before = view(state), after = view(act(state,action).state);
+  const resolve = (to, changes) => resolveTurnPlan(before,to,{seat:1,action,plan,...changes});
+  assert.equal(resolve(after),'ferry');
+  for (const changes of [{seat:0},{action:'roll'},{action:'use-compass-2'},{plan:{}},
+    {plan:{...plan,route:'bridge'}},{plan:{...plan,route:'pass'}},{plan:{...plan,alsoBuy:true}}]) {
+    assert.equal(resolve(after,changes),null);
+  }
+  for (const alter of [d => {d.seq++;}, d => {d.round++;}, d => {d.routeChoice.remaining--;},
+    d => {d.routeChoice.shortcutTo++;}, d => {d.routes[0].fare++;}, d => {d.actions.pop();},
+    d => {d.trail.at(-1).move.path=[];}, d => {d.trail.at(-1).event={};}, d => {d.dice=[2];},
+    d => {d.players[1].cash++;}, d => {d.players[0].marketBonus=75;}, d => {d.players[1].inventory.compass++;},
+    d => {d.board[18].kind='event';}]) {
+    const changed = structuredClone(after);
+    alter(changed);
+    assert.equal(resolve(changed),null);
   }
 });
 
