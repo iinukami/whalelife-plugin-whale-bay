@@ -240,6 +240,45 @@ test('原桌原盘面再次询问时，鲸鲸可以作出不同选择', {timeout
     assert.deepEqual(boards[0],boards[1],'同一个桌面材料也不能复用之前的决定');
   }));
 
+test('同桌同盘面附带落点和风险，鲸鲸既可保留遥控骰也可用它走五格', {timeout:45000}, () =>
+  withIsolatedHost(async host => {
+    const {app,json,root} = host;
+    const id = await putAtWhaleTurn(host,await app.sessions.current(),'planned');
+    const path = join(root,'plugins/games/data/matches',id+'.json');
+    const snapshot = await readFile(path);
+    const initial = JSON.parse(snapshot).view;
+    const rolls = [];
+    for (const action of ['roll','use-compass-5']) {
+      if (action === 'use-compass-5') await writeFile(path,snapshot);
+      let requests = 0;
+      app.llm.chat = async ({messages}) => {
+        requests++;
+        const table = readModelTable(messages);
+        if (!table) return requestModelTable();
+        if (table.view.phase === 'buy') return reply({action:'buy'});
+        assert.equal(table.view.phase,'roll');
+        assert.deepEqual(table.view.actions.map(choice => choice.id),initial.actions.map(choice => choice.id));
+        const preview = table.view.骰面速查;
+        assert.ok(preview,'风险摘要已经送达作决定的模型');
+        assert.equal(preview.逐步落点.length,12);
+        assert.match(preview.逐步落点[4],/^5 可开85/u);
+        assert.equal(preview.普通平均净现金.length,2);
+        assert.ok(Number.isFinite(preview.普通最高实付租));
+        rolls.push({preview,actions:table.view.actions});
+        return reply({action,plan});
+      };
+      const match = await resumeAndRead(json,id);
+      checkMoves(match.moves,initial,[action,'buy']);
+      assert.deepEqual(match.moves[0].view.dice,action === 'roll' ? [4,1] : [5]);
+      assert.equal(match.view.players[1].inventory.compass,action === 'roll' ? 1 : 0);
+      assert.equal(match.view.board[5].owner,1);
+      assert.equal(match.view.players[1].cash,235);
+      if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS === '1') assert.equal(requests,1);
+    }
+    assert.equal(rolls.length,2);
+    assert.deepEqual(rolls[0],rolls[1]);
+  }));
+
 test('Web 切换人格后，原桌保留受邀人格的模型，未绑人格的旧桌跟随当前邀请', {timeout:60000}, () =>
   withIsolatedHost(async host => {
     const {app,json,root} = host, session = await app.sessions.current();

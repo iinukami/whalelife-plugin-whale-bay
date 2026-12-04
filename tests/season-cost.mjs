@@ -13,13 +13,17 @@ import { act, bot, newGame, view } from '../src/engine.mjs';
 import { api, gameId, withIsolatedHost } from './isolated-host.mjs';
 import { readModelTable, requestModelTable } from './model-table.mjs';
 
-// Spend a remote die when available, restock at a market, and buy eligible shops.
 // The reference game and the host exercise exactly the same player decisions.
-function pickAction(desk) {
+function spendDie(desk) {
   return desk.actions.find(action => action.id === 'use-compass-2')?.id ?? desk.actions[0].id;
 }
 
-function referenceSeason(initial) {
+function keepDie(desk) {
+  const preferred = desk.phase === 'market' ? 'pass' : 'roll';
+  return desk.actions.find(action => action.id === preferred)?.id ?? desk.actions[0].id;
+}
+
+function referenceSeason(initial, pickAction) {
   let state = initial;
   const moves = [];
   while (state.phase !== 'finished') {
@@ -33,13 +37,16 @@ function referenceSeason(initial) {
   return {moves, final:view(state)};
 }
 
-const configurations = process.env.WHALELIFE_COST_BOTS === undefined ? [2,4] : [Number(process.env.WHALELIFE_COST_BOTS)];
-for (const botCount of configurations) {
-  assert.ok([2,4].includes(botCount),'WHALELIFE_COST_BOTS 可设为 2 或 4');
-  test((botCount + 2) + ' 席同一种子打完十八轮，核对每一步并累计模型请求和输入', {timeout:150000}, t =>
+const configurations = [[2, spendDie], [4, spendDie], [2, keepDie]];
+const requestedBots = process.env.WHALELIFE_COST_BOTS;
+if (requestedBots !== undefined) assert.ok([2,4].includes(Number(requestedBots)),'WHALELIFE_COST_BOTS 可设为 2 或 4');
+for (const [botCount, pickAction] of configurations) {
+  if (requestedBots !== undefined && Number(requestedBots) !== botCount) continue;
+  const strategy = pickAction === keepDie ? '全程留骰' : '有骰就用';
+  test((botCount + 2) + ' 席' + strategy + '打完十八轮，核对每一步并累计模型请求和输入', {timeout:150000}, t =>
   withIsolatedHost(async ({app,root,json}) => {
     const initial = newGame({inviteWhale:true,botCount},1);
-    const reference = referenceSeason(initial);
+    const reference = referenceSeason(initial, pickAction);
     const sessionId = await app.sessions.current(), id = randomUUID();
     // A fixed ordinary conversation makes the full-context comparison reproducible.
     app.llm.chat = async () => ({text:'记下了。',toolCalls:[],usage:{}});
@@ -51,7 +58,7 @@ for (const botCount of configurations) {
     await app.runtime.action('games','reload');
 
     const {estimateTokens} = await import(pathToFileURL(join(process.env.WHALELIFE_HOST,'core/memory-engine.ts')));
-    let calls = 0, reads = 0, decisions = 0, inputChars = 0, estimatedInputTokens = 0;
+    let calls = 0, reads = 0, decisions = 0, rollChoices = 0, inputChars = 0, estimatedInputTokens = 0;
     app.llm.chat = async req => {
       const input = JSON.stringify({messages:req.messages,tools:req.tools ?? []});
       calls++;
@@ -63,6 +70,7 @@ for (const botCount of configurations) {
         return requestModelTable();
       }
       decisions++;
+      if (board.view.phase === 'roll' && board.view.actions.some(option => option.id === 'use-compass-2')) rollChoices++;
       const action = pickAction(board.view);
       const reply = {action};
       if (board.turnPlanSpec && (action === 'roll' || action.startsWith('use-compass-'))) {
@@ -93,9 +101,10 @@ for (const botCount of configurations) {
     assert.equal(calls,reads + decisions);
     if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS !== '0') {
       assert.equal(reads,0,'普通决策首笔应已有盘面');
-      assert.ok(forced > 0,'背包用空且无人插话的普通掷骰应自动执行');
+      if (pickAction === keepDie) assert.equal(rollChoices,18,'一直留骰时，每轮都应把用或留交给鲸鲸');
+      else assert.ok(forced > 0,'背包用空且无人插话的普通掷骰应自动执行');
     }
-    t.diagnostic(JSON.stringify({seats:initial.players.length,rounds:match.view.round,actions:whaleMoves.length,
+    t.diagnostic(JSON.stringify({seats:initial.players.length,strategy,rollChoices,rounds:match.view.round,actions:whaleMoves.length,
       modelRequests:calls,firstReads:reads,decisions,plans,forced,inputChars,estimatedInputTokens}));
   }));
 }

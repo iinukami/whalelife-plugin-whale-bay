@@ -109,11 +109,14 @@ function rollActions(player) {
   return actions;
 }
 
-function routeOptions(state) {
-  const route = routes.find(item => item.id === state.routeId);
-  const street = walkBoard(route.from, state.remaining, board.length).path;
-  const shortcut = [route.to, ...walkBoard(route.to, state.remaining - 1, board.length).path];
+function routePaths(route, remaining, size) {
+  const street = walkBoard(route.from, remaining, size).path;
+  const shortcut = [route.to, ...walkBoard(route.to, remaining - 1, size).path];
   return { route, street, shortcut };
+}
+
+function routeOptions(state) {
+  return routePaths(routes.find(item => item.id === state.routeId), state.remaining, board.length);
 }
 
 // A roll can reach the junction exactly, stop there with steps remaining, or
@@ -132,38 +135,106 @@ function walkUntilChoice(from, steps, size, route, cash, pierPayment) {
 
 // Counts of ordered pairs of fair-die faces, starting at a total of two.
 const pairWays = [1,2,3,4,5,6,5,4,3,2,1];
-const landingKinds = ['可买空铺','买不起空铺','对手铺','自家铺','事件','市集','码头','停岔'];
 
-function dicePreview(desk, player, route, pierPayment) {
-  const legal = new Set(desk.actions.map(action => action.id));
-  const walk = (steps, cash) => walkUntilChoice(player.position, steps, desk.board.length, route, cash, pierPayment);
-  function counts(ways, first, cash) {
-    const tally = Array(landingKinds.length + 1).fill(0);
-    ways.forEach((weight, i) => {
-      const stop = walk(first + i, cash);
-      const tile = desk.board[stop.to];
-      const crossed = stop.path.includes(0);
-      let kind = '停岔';
-      if (!stop.remaining) {
-        if (tile.kind === 'shop') {
-          if (tile.owner == null) kind = cash + (crossed ? pierPayment : 0) >= tile.price ? '可买空铺' : '买不起空铺';
-          else kind = tile.owner === desk.current ? '自家铺' : '对手铺';
-        } else kind = {event:'事件', market:'市集', pier:'码头'}[tile.kind];
-      }
-      tally[landingKinds.indexOf(kind)] += weight;
-      if (crossed) tally[landingKinds.length] += weight;
-    });
-    return tally;
+function eventDeck(tileId, seatCount) {
+  return news.filter(card => card.tile === tileId && (card.bonus !== 'rentCredit' || seatCount > 1));
+}
+
+// Only publicly known, unavoidable cash changes enter the forecast. Prices are
+// optional offers; an event remains unknown until the real landing draws it.
+function landingPreview(desk, player, income, approach, path, fare = 0) {
+  const approachPier = approach.includes(0);
+  const beforeFare = player.cash + (approachPier ? income.经过码头 : 0);
+  const charges = [];
+  if (approachPier) charges.push('码头+' + income.经过码头);
+  if (fare) charges.push('路费-' + fare);
+  if (fare && beforeFare === fare) {
+    const junction = approach.at(-1) ?? player.position;
+    return { text:[junction, ...charges, '出局'].join(' '), pier:approachPier,
+      paid:0, canOpen:false, event:false, cashChange:-player.cash };
   }
-  const normal = counts(pairWays, 2, player.cash);
-  const result = { 列:landingKinds.join('/') + '，末列另计领到码头款的面数', 普通36:normal };
-  if (legal.has('use-compass-1')) {
-    result.遥控1至6 = Array.from({length:6}, (_, i) => {
-      const stop = walk(i + 1, player.cash);
-      return stop.remaining ? '岔' + stop.to : stop.to;
-    });
+  const crossedPier = path.includes(0);
+  if (crossedPier) charges.push('码头+' + income.经过码头);
+  let cash = beforeFare - fare + (crossedPier ? income.经过码头 : 0);
+  const tile = desk.board[path.at(-1)];
+  let paid = 0, canOpen = false;
+  function offer(label, price) {
+    if (cash >= price) charges.push('可' + label + price + (cash === price ? '（付清出局）' : ''));
   }
-  return result;
+  if (tile.kind === 'shop') {
+    if (tile.owner == null) {
+      canOpen = cash >= tile.price;
+      if (canOpen) offer('开', tile.price);
+      else charges.push('开' + tile.price + '不足');
+    } else if (tile.owner === desk.current) {
+      charges.push('自家');
+      if (tile.upgradeCost != null) offer('扩', tile.upgradeCost);
+    } else {
+      const due = tile.chainRent ?? tile.rent;
+      const credit = Math.min(player.rentCredit ?? 0, due);
+      const settlement = payRent(cash, desk.players[tile.owner].cash, due - credit);
+      cash = settlement.payerCash;
+      paid = settlement.paid;
+      charges.push('实付租' + paid);
+      if (credit) charges.push('券抵' + credit);
+      if (cash === 0) charges.push('出局');
+      else if (tile.buyoutPrice != null) offer('收购', tile.buyoutPrice);
+    }
+  } else if (tile.kind === 'market') {
+    cash += income.落在集市;
+    charges.push('集市+' + income.落在集市);
+    offer('补骰', items[0].price);
+  } else if (tile.kind === 'event') {
+    charges.push('事件待揭');
+    const possibleLoss = eventDeck(tile.id, desk.players.length).reduce((loss, card) =>
+      card.offer ? loss : Math.max(loss, -card.cash - (card.perShop ?? 0) * player.shopCount), 0);
+    if (possibleLoss) {
+      charges.push('可能支出' + Math.min(cash, possibleLoss) + (cash <= possibleLoss ? '并出局' : ''));
+    }
+  }
+  return { text:[tile.id, ...charges].join(' '), pier:approachPier || crossedPier,
+    paid, canOpen, event:tile.kind === 'event', cashChange:cash - player.cash };
+}
+
+function dicePreview(desk, player, route, income) {
+  const size = desk.board.length;
+  const rows = Array.from({length:12}, (_, index) => {
+    const walk = walkUntilChoice(player.position, index + 1, size, route, player.cash, income.经过码头);
+    if (!walk.remaining) return [landingPreview(desk, player, income, [], walk.path)];
+    const {street, shortcut} = routePaths(route, walk.remaining, size);
+    return [landingPreview(desk, player, income, walk.path, street),
+      landingPreview(desk, player, income, walk.path, shortcut, route.fare)];
+  });
+  // Routes are choices, not random branches. Bound each probability without
+  // assuming the whale's future route preference.
+  function range(predicate) {
+    let certain = 0, possible = 0;
+    pairWays.forEach((weight, i) => {
+      const routes = rows[i + 1];
+      if (routes.every(predicate)) certain += weight;
+      if (routes.some(predicate)) possible += weight;
+    });
+    return [certain, possible];
+  }
+  let lowCash = 0, highCash = 0, highestRent = 0, forks = 0;
+  for (const [i, weight] of pairWays.entries()) {
+    const choices = rows[i + 1];
+    const changes = choices.map(choice => choice.cashChange);
+    lowCash += weight * Math.min(...changes);
+    highCash += weight * Math.max(...changes);
+    highestRent = Math.max(highestRent, ...choices.map(choice => choice.paid));
+    if (choices.length > 1) forks += weight;
+  }
+  return {
+    读法:'逐步落点按1至12步列格号与收支，遥控自选前6项。普通骰2至12步各占1/2/3/4/5/6/5/4/3/2/1份，共36份。并列为[沿街,付费捷径]，到岔口再选。普通36给[每条路线都发生,至少一条发生]的份数。平均净现金是当步现金增减的上下界，未计随机事件和自选交易。',
+    普通36:{
+      付租:range(stop => stop.paid > 0), 可开店:range(stop => stop.canOpen), 领码头款:range(stop => stop.pier),
+      事件:range(stop => stop.event), 遇岔:forks,
+    },
+    普通平均净现金:[Number((lowCash / 36).toFixed(2)), Number((highCash / 36).toFixed(2))],
+    普通最高实付租:highestRent,
+    逐步落点:rows.map(row => row.length === 1 ? row[0].text : row.map(stop => stop.text)),
+  };
 }
 
 function spendWarning(cash, price) {
@@ -300,17 +371,28 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
     };
   }
   const open = publicView.routes?.find(route => route.open);
+  const whaleChoice = mode === 'turn' && seat === publicView.current && player?.role === 'whale' &&
+    !legacyTurn && publicView.items?.some(item => item.id === 'compass') && publicView.actions?.length > 1;
   if (open) {
     summary.捷径 = { 名:open.name, 从:open.from, 到:open.to, 费:open.fare };
-    if (mode === 'turn' && phase === 'roll' && seat === publicView.current && player?.role === 'whale' &&
-        publicView.actions?.length > 1 && Array.isArray(publicView.items)) {
-      summary.骰面速查 = dicePreview(publicView, player, open, summary.本席收入.经过码头);
+    if (whaleChoice && phase === 'roll' && publicView.actions.some(action => action.id === 'roll') &&
+        publicView.actions.some(action => action.id === 'use-compass-1')) {
+      summary.骰面速查 = dicePreview(publicView, player, open, summary.本席收入);
     }
     if (routeChoice) {
-      summary.岔路落点 = { 余步:routeChoice.remaining, 沿街:routeChoice.streetTo, 捷径:routeChoice.shortcutTo,
-        沿街经过码头:open.from + routeChoice.remaining >= tiles.length,
-        捷径经过码头:open.to + routeChoice.remaining - 1 >= tiles.length };
+      const {street, shortcut} = routePaths(open, routeChoice.remaining, tiles.length);
+      const survivesFare = players[publicView.current].cash > open.fare;
+      summary.岔路落点 = { 余步:routeChoice.remaining, 沿街:street.at(-1), 捷径:survivesFare ? shortcut.at(-1) : open.from,
+        沿街经过码头:street.includes(0), 捷径经过码头:survivesFare && shortcut.includes(0) };
+      if (whaleChoice && phase === 'route') {
+        summary.路线收支 = [landingPreview(publicView, player, summary.本席收入, [], street).text,
+          landingPreview(publicView, player, summary.本席收入, [], shortcut, open.fare).text];
+      }
     }
+  }
+  if (whaleChoice && phase === 'market' && publicView.actions.some(action => action.id === 'stock-compass')) {
+    summary.集市补货 = { 买后现金:player.cash - items[0].price, 买后遥控骰:(player.inventory?.compass ?? 0) + 1,
+      后续最多掷骰回合:publicView.rounds - publicView.round };
   }
   const currentTile = tiles[players[publicView.current]?.position];
   if (currentTile?.kind === 'shop' && ['buy', 'buyout', 'upgrade'].includes(phase)) {
@@ -520,7 +602,7 @@ function arrive(state, events, frame) {
     }
   }
   if (tile.kind === 'event') {
-    const cards = news.filter(card => card.tile === tile.id && (card.bonus !== 'rentCredit' || state.players.length > 1));
+    const cards = eventDeck(tile.id, state.players.length);
     const draw = drawInt(state.seed, 0, cards.length - 1);
     state.seed = draw.seed;
     const card = cards[draw.value];
