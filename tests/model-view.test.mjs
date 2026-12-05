@@ -73,10 +73,50 @@ test('开店、收购和扩建的交易首屏按真实付款和整段租金报�
     assert.equal(offer.成交后.等级,plot.level);
     assert.equal(offer.成交后.连铺数,plot.chain.length);
     assert.equal(offer.成交后.整段租金,plot.chainRent);
+    assert.equal(offer.成交后收租范围,plot.chain.map(id => desk.board[id].name).join('、'));
     assert.equal(plot.chainRent,action === 'buy' ? 120 : 118);
     assert.deepEqual(desk,view(arrived),'试算不会改动快照、产权或合法行动');
     assert.equal(modelView(desk,{mode:'chat'}).地图.length,24,'在同一地点桌聊仍可谈全图');
   }
+});
+
+test('花铺和隔街的自家店分开收租，唱片行扩建按结算口径显示资金变化', () => {
+  const state = newGame({inviteWhale:true}, 1);
+  state.current = 1;
+  state.phase = 'buy';
+  Object.assign(state.players[1], {position:7,cash:239});
+  state.shops[19] = {owner:1,level:1};
+  state.shops[22] = {owner:1,level:1};
+  const flower = modelView(view(state)).当前交易;
+  assert.equal(flower.店,'贝壳花铺');
+  assert.equal(flower.成交后收租范围,'仅本店，单独收租');
+  assert.equal(flower.成交后.整段租金,16);
+
+  state.phase = 'upgrade';
+  Object.assign(state.players[1], {position:19,cash:160});
+  const before = view(state), offer = modelView(before).当前交易;
+  const after = view(act(state,'upgrade').state);
+  assert.equal(offer.店,'浪花唱片行');
+  assert.equal(offer.交易后余额,104);
+  assert.equal(offer.成交后.整段租金,42);
+  assert.deepEqual(offer.本次扩建,{现金变化:-56,店产变化:56,净资产变化:0});
+  assert.equal(after.players[1].cash,offer.交易后余额);
+  assert.equal(after.players[1].netWorth,before.players[1].netWorth);
+
+  state.players[1].cash = 56;
+  const last = modelView(view(state)).当前交易;
+  const eliminated = view(act(state,'upgrade').state).players[1];
+  assert.equal(eliminated.eliminated,true);
+  assert.equal(last.付清将出局,true);
+  assert.equal(last.成交后收租范围,undefined);
+  assert.equal(last.本次扩建.店产变化,-240);
+  assert.equal(last.本次扩建.净资产变化,eliminated.netWorth - view(state).players[1].netWorth);
+
+  state.players[1].cash = 55;
+  const short = modelView(view(state)).当前交易;
+  assert.equal(short.还差,1);
+  assert.equal(short.本次扩建,undefined);
+  assert.equal(short.成交后收租范围,undefined);
 });
 
 test('报价提醒付清会出局，完整盘面保留原规则和动作', () => {

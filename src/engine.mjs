@@ -433,6 +433,13 @@ function transactionView(desk, player, target, recentActionTexts) {
   offer.交易后余额 = remaining;
   if (target?.id === plot.id) Object.assign(summary.购地心愿, {已到店:true,现价:price,买后余:remaining},
     remaining === 0 && {付清将出局:true});
+  if (phase === 'upgrade') {
+    const tile = board[plot.id];
+    const propertyChange = remaining === 0
+      ? player.cash - assets({shops:desk.board,players:desk.players},player.seat).worth
+      : shopWorth(tile,plot.level + 1) - shopWorth(tile,plot.level);
+    offer.本次扩建 = {现金变化:-price,店产变化:propertyChange,净资产变化:propertyChange - price};
+  }
   if (remaining === 0) {
     offer.付清将出局 = true;
     return summary;
@@ -443,6 +450,7 @@ function transactionView(desk, player, target, recentActionTexts) {
   shops[plot.id] = {owner:player.seat, level};
   const {chain,chainRent} = frontage({shops}, board[plot.id]);
   offer.成交后 = {等级:level,连铺数:chain.length,整段租金:chainRent};
+  offer.成交后收租范围 = chain.length === 1 ? '仅本店，单独收租' : chain.map(id => board[id].name).join('、');
   if (phase !== 'upgrade' && districts.get(board[plot.id].group).every(tile => shops[tile.id]?.owner === player.seat)) {
     offer.成交后.集齐街区 = plot.group;
   }
