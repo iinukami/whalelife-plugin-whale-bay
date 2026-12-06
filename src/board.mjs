@@ -44,8 +44,10 @@ export const basePierIncome = 75;
 export const pierIncomePerLevel = 8;
 export const baseMarketIncome = 18;
 export const marketIncomePerLevel = 10;
+const compassPrice = 24;
 export const items = [
-  { id:'compass', name:'遥控骰', price:24, description:'用掉一枚，自选走 1 至 6 格。' },
+  { id:'compass', name:'遥控骰', price:compassPrice, description:'用掉一枚，自选走 1 至 6 格。' },
+  { id:'barrier', name:'路障', price:2 * compassPrice, description:'掷骰前放在脚下或沿街前后三格。放脚下本次留在原地结算，放别处随后掷普通骰。第一个走到路障的人停在该格结算，路障消失。' },
 ];
 
 // A shortcut consumes one die step. Only physically passing the pier pays its income.
@@ -53,6 +55,14 @@ export const routes = [
   { id: 'ferry', name: '横湾渡船', from: 6, to: 15, fare: 18, parity: 1 },
   { id: 'bridge', name: '潮门栈桥', from: 18, to: 4, fare: 12, parity: 0 },
 ];
+
+export const levels = {
+  harbor: { name:'四区港湾', routes },
+  island: { name:'环岛商路', routes:[
+    { id:'ferry', name:'灯塔邮船', from:3, to:12, fare:10, parity:1 },
+    { id:'bridge', name:'花市连桥', from:20, to:7, fare:16, parity:0 },
+  ] },
+};
 
 export const news = [
   { tile: 3, id: 'radio', title: '渔港点歌台', body: '电台在替赶集的船队招募摊主。可以当场领播音酬金，也可以预订下次市集的好摊位。',

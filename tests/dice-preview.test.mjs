@@ -71,7 +71,12 @@ test('逐步落点与普通36面的必然、可能，均和规则逐骰逐路线
   Object.assign(withCredit.players[1],{rentCredit:68,pierBonus:58});
   const chain = whaleAt(6,40);
   for (const id of [9,10,11]) chain.shops[id] = {owner:0,level:2};
-  for (const state of [whaleAt(0,320),whaleAt(6,18),whaleAt(23,1),whaleAt(14,11,2),withCredit,chain]) {
+  const blockedFork = whaleAt(4,320);
+  blockedFork.barriers = [{tile:6,seat:0}];
+  const blockedIsland = whaleAt(21,40);
+  blockedIsland.mapId = 'island';
+  blockedIsland.barriers = [{tile:4,seat:0},{tile:12,seat:2}];
+  for (const state of [whaleAt(0,320),whaleAt(6,18),whaleAt(23,1),whaleAt(14,11,2),withCredit,chain,blockedFork,blockedIsland]) {
     const preview = view(state).骰面速查;
     assert.equal(preview.逐步落点.length,12);
     const counts = {付租:[0,0],可开店:[0,0],领码头款:[0,0],事件:[0,0],遇岔:0};
@@ -169,7 +174,7 @@ test('领码头营业款后可付租并收购，落集市时先算到账收入�
   state.players[1].marketBonus = 70;
   const marketRow = modelView(view(state)).骰面速查.遥控落点[0];
   const market = act(state,'use-compass-1').state;
-  assert.equal(marketRow,'6 集市+108（含本席券70） 落地余118 可补骰24→余94');
+  assert.equal(marketRow,'6 集市+108（含本席券70） 落地余118 可补骰24→余94 或补路障48→余70');
   assert.equal(market.players[1].cash,118);
   const quote = modelView(view(market));
   const bought = act(market,'stock-compass').state.players[1];
@@ -210,7 +215,8 @@ test('本席有无券均标明持有人，渡船、夜市领款及补骰由同�
     assert.deepEqual(modelView(view(atFork)).路线收支,options);
     assert.equal(options[0],'10 落地余154 可开100→余54');
     const income = 38 + bonus;
-    assert.equal(options[1],`18 路费-18 集市+${income}${bonus ? '（含本席券70）' : ''} 落地余${landing.players[1].cash} 可补骰24→余${restock.players[1].cash}`);
+    const barrier = act(landing,'stock-barrier').state;
+    assert.equal(options[1],`18 路费-18 集市+${income}${bonus ? '（含本席券70）' : ''} 落地余${landing.players[1].cash} 可补骰24→余${restock.players[1].cash} 或补路障48→余${barrier.players[1].cash}`);
     assert.equal(landing.players[1].cash,174 + bonus);
     assert.equal(restock.players[1].cash,150 + bonus);
     assert.equal(landing.players[0].marketBonus,152);

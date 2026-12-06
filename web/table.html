@@ -42,6 +42,13 @@
       </div>
       <section class="map-section" aria-label="港湾地图">
         <div class="map-toolbar"><h2><span class="compass" aria-hidden="true">✥</span>港湾地图</h2><span id="map-mode">开局预览</span><button type="button" id="bag-open" hidden>背包</button></div>
+        <div id="barrier-pick" hidden>
+          <label for="barrier-tile">放路障</label>
+          <select id="barrier-tile" aria-label="路障位置"></select>
+          <button type="button" id="barrier-confirm">放在这里</button>
+          <button type="button" id="barrier-cancel">取消</button>
+          <small>点地图上亮起的格子也能放置。选脚下就原地停留。</small>
+        </div>
         <div class="map-surface">
           <div id="game-board" aria-label="游戏棋盘"><div class="loading-map">正在展开地图…</div></div>
         </div>
@@ -53,6 +60,11 @@
           <p class="introduction">从码头掷骰出发，挑一间小铺开张。回店扩建，让路过的客人成为你的生意。</p>
           <dl class="facts"><div><dt>棋盘</dt><dd id="site-count">—</dd></div><div><dt>赛程</dt><dd id="round-count">—</dd></div><div><dt>本钱</dt><dd id="starting-cash">—</dd></div></dl>
           <form id="start-form">
+            <label class="field"><span>地图关卡</span><select id="level-map"><option value="harbor">四区港湾</option><option value="island">环岛商路</option></select></label>
+            <p class="level-description" id="level-description"></p>
+            <label class="field"><span>赛程</span><select id="season-mode"><option value="classic">经典 · 18 轮</option><option value="custom">自定轮数</option><option value="survival">无限生存</option></select></label>
+            <label class="field" id="rounds-field" hidden><span>营业轮数</span><input id="custom-rounds" type="number" min="1" max="9007199254740991" step="1" value="18" inputmode="numeric"></label>
+            <p class="level-description" id="survival-info" hidden>现金归零即出局，最后一位店主获胜。至少需要两位店主。</p>
             <div id="pawn-setup"><div id="pawn-picker"></div></div>
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
             <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale" aria-describedby="invite-cost"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>

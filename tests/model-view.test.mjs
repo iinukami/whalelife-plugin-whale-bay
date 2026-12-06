@@ -66,7 +66,7 @@ test('开店、收购和扩建的交易首屏按真实付款和整段租金报�
       assert.equal(offer.租金已结清,true);
       assert.equal(summary.本席现金,370,'38 租金已有本席券抵 8，付给卖家 30');
     }
-    if (action === 'upgrade') assert.equal(offer.当前整段租金,120);
+    if (action === 'upgrade') assert.equal(offer.当前整段租金,152);
     const after = act(arrived,action).state, plot = view(after).board[10];
     assert.equal(offer.现价,arrived.players[1].cash - after.players[1].cash);
     assert.equal(offer.交易后余额,after.players[1].cash);
@@ -74,7 +74,7 @@ test('开店、收购和扩建的交易首屏按真实付款和整段租金报�
     assert.equal(offer.成交后.连铺数,plot.chain.length);
     assert.equal(offer.成交后.整段租金,plot.chainRent);
     assert.equal(offer.成交后收租范围,plot.chain.map(id => desk.board[id].name).join('、'));
-    assert.equal(plot.chainRent,action === 'buy' ? 120 : 118);
+    assert.equal(plot.chainRent,action === 'buy' ? 152 : 150);
     assert.deepEqual(desk,view(arrived),'试算不会改动快照、产权或合法行动');
     assert.equal(modelView(desk,{mode:'chat'}).地图.length,24,'在同一地点桌聊仍可谈全图');
   }

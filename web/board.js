@@ -4,12 +4,13 @@
  */
 import { pawnForSeat, pawnIcon } from './pawns.js';
 import { creatureReaction } from './sound.js';
+import { atlasLayout } from './atlas-layout.js';
 
 const roles = { human: '玩家', whale: '鲸鲸', bot: '机器人' };
 const kindNames = { pier: '码头', event: '港湾事件', market: '集市', shop: '铺面' };
 const descriptions = {
   pier: '经过或抵达码头可以领取营业款。',
-  market: '抵达集市可领取经营收益，也能在这里买遥控骰。',
+  market: '抵达集市可领取经营收益，也能在这里购买道具。',
   event: '在这处地标会遇到港湾事件。',
 };
 const marks = { reward: '收款', cost: '支出', rent: '租金', buy: '开店', buyout: '收购', upgrade: '扩建', supplies:'补给', choice: '港湾事件', market: '赶集', pier: '回港' };
@@ -36,26 +37,7 @@ const scenes = new WeakMap();
 const movingScenes = new Set();
 let visibilityRevision = 0;
 let visibleSince = 0;
-// Percentage coordinates on the painted atlas. The main street crosses the central
-// bridges, with a waterborne return between the guesthouse and the home pier.
-const stops = [
-  [6.2, 82], [10.1, 71.7], [18.5, 65.8], [26.3, 57.3], [32.3, 46.9], [23.5, 39.6],
-  [14.8, 33.1], [7.8, 24.8], [17.2, 21.6], [26.2, 26.3], [42.2, 30.3], [55.2, 20.5],
-  [85.8, 23.1], [76.2, 28.8], [65, 31.1], [55.2, 43.2], [63, 45.4], [68, 52.8],
-  [77.4, 66.3], [88.2, 61.9], [93.3, 71.7], [85.3, 77.6], [74.8, 76.6], [65.7, 74.2],
-];
-const bends = {
-  '0/1': [[7, 78]], '2/3': [[23.1, 60.8]], '3/4': [[29.7, 52.2]], '4/5': [[28.6, 46.3]],
-  '6/7': [[9.6, 31]], '7/8': [[11.4, 23.1]], '8/9': [[20.1, 24.8]], '9/10': [[29.5, 25.6], [33, 29], [39.1, 29]],
-  '10/11': [[46.9, 31.2], [50.8, 28.2]], '11/12': [[59.1, 23.6], [62.6, 27.1], [70, 27.5], [75, 24.5], [82.6, 23.4]],
-  '12/13': [[82, 26.2]], '13/14': [[72.4, 30.8]], '14/15': [[61.1, 33.4], [56.8, 36.9]],
-  '15/16': [[59.1, 46.6]], '16/17': [[66.1, 47.6]], '17/18': [[65.6, 57.3], [69.4, 60.5], [73.3, 62.1]],
-  '18/19': [[79.8, 63.4], [84.4, 61.4]], '20/21': [[89.4, 74.3]], '21/22': [[80.9, 75.2]],
-  '23/0': [[63, 79], [57, 84.5], [47, 88.5], [36.4, 89.6], [26, 87.4], [14, 82.2]],
-  '6/15': [[19.1, 32.7], [23, 33.7], [27.8, 38.1], [30.5, 42.3], [35.3, 47], [39.4, 52], [44, 54.3], [49.8, 51.2]],
-  '18/4': [[73, 61.7], [69.2, 56], [67.4, 49.6], [63.7, 44.5], [59.3, 46.8], [55.3, 46], [52.6, 42.7], [47.3, 39.9], [43.8, 40.7], [39, 44.7], [36, 47.2]],
-};
-const bearing = (from, to) => [stops[from], ...(bends[from + '/' + to] || []), stops[to]];
+let preferredMapStyle = 'art';
 
 // Roof silhouettes, shop colours and the pictograms painted on the front wall.
 // The ground floor stays at the street even as the upper storeys grow.
@@ -234,7 +216,7 @@ export function playbackFrame(board, matchId) {
   const shopCounts = scene.positions.map(() => 0);
   for (const plot of scene.plots) if (plot.owner != null) shopCounts[plot.owner]++;
   return {
-    current:scene.actor, round:scene.round,
+    current:scene.actor, round:scene.round, board:scene.plots,
     players:scene.positions.map((position, seat) => ({
       position, cash:scene.balances[seat], shopCount:shopCounts[seat], eliminated:scene.eliminated.has(seat),
     })),
@@ -243,6 +225,7 @@ export function playbackFrame(board, matchId) {
 
 function drawRoutes(scene) {
   const {canvas, view, match, plots} = scene;
+  const {stops, bearing} = scene.layout;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -271,20 +254,36 @@ function drawRoutes(scene) {
     ctx.setLineDash([]);
   }
   const lane = [['#4b4029d9', 11], ['#ffe5a8', 7], ['#c08344', 2, [5, 9]]];
-  const water = [['#164551cc', 8], ['#fff1bf', 3.6, [8, 9]]];
   for (let i = 0; i < stops.length; i++) {
-    const next = (i + 1) % stops.length;
     const tile = plots[i];
-    if (tile.owner != null && tile.chain?.includes(next) && plots[next].owner === tile.owner) {
-      // A coloured sidewalk follows the actual street connecting the two storefronts.
-      ink(bearing(i,next), [['#533f30', 25], ['#ffedbe', 22], [pawnForSeat(match, tile.owner).color, 18]]);
+    if (tile.owner == null || !(tile.chain?.length > 1)) continue;
+    let next = (i + 1) % stops.length;
+    const points = [...bearing(i, next)];
+    while (plots[next].kind !== 'shop') {
+      const after = (next + 1) % stops.length;
+      points.push(...bearing(next, after).slice(1));
+      next = after;
     }
-    ink(bearing(i, next), next === 0 ? water : lane);
+    if (next !== i && tile.chain.includes(next) && plots[next].owner === tile.owner)
+      ink(points, [['#533f30', 21], ['#ffedbe', 18], [pawnForSeat(match, tile.owner).color, 15]]);
   }
+  for (let i = 0; i < stops.length; i++) ink(bearing(i,(i+1)%stops.length), lane);
   for (const route of view.routes || []) {
     const selected = view.routeChoice?.routeId === route.id;
     const inkColor = route.open === false ? '#746b58' : route.id === 'bridge' ? '#98482d' : '#176376';
     ink(bearing(route.from, route.to), [[selected ? '#fff3a3' : '#fff4d9', selected ? 12 : 7.5], [inkColor, 4.5, [7, 9]]]);
+    if (selected && !scene.playing) {
+      for (const [street, end] of [[true, view.routeChoice.streetTo], [false, view.routeChoice.shortcutTo]]) {
+        let from = route.from;
+        const path = [];
+        for (let step=0; from !== end && step < stops.length; step++) {
+          const to = !step && !street ? route.to : (from + 1) % stops.length;
+          path.push(...bearing(from,to));
+          from = to;
+        }
+        if (path.length) ink(path, [['#fff9e7',10], [street ? '#934020' : '#146778',6,street ? [] : [9,5]]]);
+      }
+    }
   }
   // The printed chevrons give the traveling direction away from the numbered stops.
   for (const [a, b] of [[1, 2], [4, 5], [7, 8], [10, 11], [12, 13], [16, 17], [20, 21], [23, 0]]) {
@@ -334,7 +333,7 @@ function selectStop(scene, index) {
   scene.buttons[index].setAttribute('aria-pressed', 'true');
   if (!scene.details) return;
   const name = element('strong', 'wb-detail-title', tile.name);
-  const area = element('span', 'wb-detail-area', tile.group || kindNames[tile.kind]);
+  const area = element('span', 'wb-detail-area', (tile.group || kindNames[tile.kind]) + ' · 第 ' + tile.id + ' 格');
   const terms = element('span', 'wb-detail-terms', placeDescription(tile, scene.view.players, scene.view));
   scene.details.replaceChildren(area, name, terms);
   if (scene.inspected === index && shopStories[index]) {
@@ -394,13 +393,16 @@ function cameraMode(scene, mode) {
   scene.section.dataset.camera = mode;
   scene.section.classList.toggle('wb-zoomed', mode !== 'overview');
   const overview = mode === 'overview';
+  scene.section.style.setProperty('--map-zoom', scene.scale);
+  scene.less.disabled = overview;
+  scene.more.disabled = !overview && scene.scale >= 2.6;
   scene.zoom.textContent = overview ? '放大地图' : '全岛总览';
   scene.zoom.title = scene.zoom.textContent;
   scene.follow.hidden = scene.preview || mode !== 'browse';
 }
 
 function actorPoint(scene) {
-  return scene.point || stops[scene.positions[scene.view.current] ?? 0];
+  return scene.point || scene.layout.stops[scene.positions[scene.view.current] ?? 0];
 }
 
 function inspectTile(scene, tile, keepMenu = false) {
@@ -408,20 +410,67 @@ function inspectTile(scene, tile, keepMenu = false) {
   if (!keepMenu) scene.propertySeat = null;
   if (!scene.preview || scene.camera !== 'overview') {
     cameraMode(scene, 'browse');
-    centerAt(scene, stops[tile], true);
+    centerAt(scene, scene.layout.stops[tile], true);
   }
   selectStop(scene, tile);
 }
 
+export function focusBoardTile(board, tile) {
+  const scene = scenes.get(board);
+  if (scene?.buttons[tile]) inspectTile(scene, tile);
+}
+
+function paintBarrier(scene, tile, seat) {
+  const node = scene.buttons[tile];
+  if (!node) return;
+  const existing = node.querySelector('.wb-barrier');
+  if (seat == null) {
+    existing?.remove();
+    return;
+  }
+  const sign = existing || element('span','wb-barrier','路障');
+  sign.title = (scene.view.players[seat]?.name || '店主') + '放置的路障';
+  sign.dataset.seat = seat;
+  if (!existing) node.append(sign);
+}
+
+export function setBarrierTargets(board, ids, onSelect = null) {
+  const scene = scenes.get(board);
+  if (!scene) return;
+  const wasPicking = Boolean(scene.barrierTargets?.size);
+  scene.barrierTargets = new Set(ids || []);
+  scene.onBarrierSelect = onSelect;
+  const picking = scene.barrierTargets.size > 0;
+  scene.section.classList.toggle('wb-pick-barrier', picking);
+  scene.buttons.forEach((node, i) => {
+    const allowed = scene.barrierTargets.has(i);
+    node.classList.toggle('wb-barrier-target', allowed);
+    node.setAttribute('aria-label', (allowed ? '在此放路障 · ' : '') + node.title);
+    node.disabled = picking && !allowed;
+  });
+  if (picking && !wasPicking) {
+    scene.previousCamera = scene.camera;
+    cameraMode(scene,'overview');
+    scene.port.scrollTo(0,0);
+  } else if (wasPicking && !picking) {
+    cameraMode(scene,scene.previousCamera);
+    centerAt(scene,actorPoint(scene));
+  }
+}
+
 function newScene(board, details, match, preview) {
+  const layout = atlasLayout(match.view.mapId);
+  const {stops, doors} = layout;
   const section = element('div', preview ? 'wb-map' : 'wb-map wb-playmap');
+  section.dataset.mapId = match.view.mapId || 'harbor';
+  section.style.setProperty('--map-ratio', layout.width / layout.height);
   section.setAttribute('role', 'group');
   section.setAttribute('aria-label', '鲸湾商街地图，选择地点查看店铺或路线');
   const port = element('div', 'wb-viewport');
   const stage = element('div', 'wb-atlas');
   const canvas = element('canvas', 'wb-routes');
-  canvas.width = 1500;
-  canvas.height = 960;
+  canvas.width = layout.width;
+  canvas.height = layout.height;
   canvas.setAttribute('aria-hidden', 'true');
   stage.append(canvas);
   const svgNS = 'http://www.w3.org/2000/svg';
@@ -441,7 +490,26 @@ function newScene(board, details, match, preview) {
   zoom.type = 'button';
   const follow = element('button', 'wb-follow', '回到行动者');
   follow.type = 'button';
-  controls.append(follow, zoom);
+  const less = element('button','wb-less','−'), more = element('button','wb-more','＋');
+  for (const [button,title] of [[less,'缩小一级'],[more,'放大一级']]) {
+    button.type = 'button';
+    button.title = title;
+    button.setAttribute('aria-label',title);
+  }
+  controls.append(follow, less, zoom, more);
+  if (board.id === 'game-board') {
+    if (!preview) {
+      const info = element('button','wb-full-info','对局信息');
+      info.type = 'button';
+      info.addEventListener('click', () => board.dispatchEvent(new CustomEvent('whale-bay:open-info')));
+      controls.append(info);
+    }
+    const full = element('button','wb-full-label','全屏地图');
+    full.type = 'button';
+    full.title = '切换地图全屏';
+    full.addEventListener('click', () => board.dispatchEvent(new CustomEvent('whale-bay:fullscreen')));
+    controls.append(full);
+  }
 
   const toast = element('div', 'wb-toast');
   toast.hidden = true;
@@ -454,7 +522,7 @@ function newScene(board, details, match, preview) {
   dice.hidden = true;
   dice.setAttribute('aria-hidden', 'true');
   const scene = {
-    board, details, section, stage, port, zoom, follow, toast, receipt, dice, canvas, line, cameraRevision:0,
+    board, details, section, stage, port, zoom, less, more, follow, toast, receipt, dice, canvas, line, layout, scale:1.55, cameraRevision:0,
     matchId: match.id, match, preview, view: match.view,
     plots: match.view.board.slice(), point: null, propertySeat: null, generation: visibilityRevision,
     buttons: [], tokens: [], positions: [], balances:match.view.players.map(player => player.cash), eliminated:new Set(), selected: null,
@@ -466,7 +534,50 @@ function newScene(board, details, match, preview) {
   const shortcuts = element('span', 'wb-key-cut', '支线');
   shortcuts.hidden = !match.view.routes?.length;
   legend.append(streets, shortcuts);
-  section.append(port, legend, controls, dice, toast, receipt);
+  const mapStyles = element('div', 'wb-map-styles');
+  mapStyles.setAttribute('role','group');
+  mapStyles.setAttribute('aria-label','地图画面');
+  function selectStyle(mode) {
+    section.dataset.displayMode = mode;
+    for (const option of mapStyles.children) option.setAttribute('aria-pressed', String(option.value === mode));
+  }
+  for (const [value, title] of [['art','原画'],['clear','清晰棋盘']]) {
+    const option = element('button','wb-style',title);
+    option.type = 'button';
+    option.value = value;
+    option.addEventListener('click', () => {
+      preferredMapStyle = value;
+      selectStyle(value);
+    });
+    mapStyles.append(option);
+  }
+  selectStyle(preferredMapStyle);
+  const locate = element('select','wb-locate');
+  locate.setAttribute('aria-label','定位街区或棋子');
+  locate.add(new Option('定位街区 / 棋子',''));
+  const areas = element('optgroup');
+  areas.label = '街区';
+  ['码头街','渔市巷','灯塔路','潮汐坊'].forEach((name,i) => areas.append(new Option(name,'area-'+i)));
+  const people = element('optgroup');
+  people.label = '店主';
+  match.view.players.forEach((player,i) => people.append(new Option(player.name,'player-'+i)));
+  locate.append(areas,people);
+  locate.addEventListener('change',() => {
+    const [kind,number] = locate.value.split('-');
+    locate.selectedIndex = 0;
+    if (kind === 'player') {
+      const tile = scene.positions[Number(number)];
+      if (tile != null) inspectTile(scene,tile);
+    } else if (kind === 'area') {
+      const start = Number(number)*6;
+      const block = stops.slice(start,start+6);
+      scene.propertySeat = null;
+      scene.inspected = null;
+      cameraMode(scene,'browse');
+      centerAt(scene,block.reduce(([x,y],p)=>[x+p[0]/block.length,y+p[1]/block.length],[0,0]),true);
+    }
+  });
+  section.append(port, mapStyles, locate, legend, controls, dice, toast, receipt);
   board.replaceChildren(section);
   cameraMode(scene, preview || board.id !== 'game-board' && board.id !== 'board' ? 'overview' : 'follow');
 
@@ -480,8 +591,17 @@ function newScene(board, details, match, preview) {
     if (landmarks.has(i))
       button.dataset.landmark = 'true';
     button.dataset.district = String(Math.floor(i / 6));
-    const disc = element('span', 'wb-disc', String(i + 1).padStart(2, '0'));
+    const disc = element('span', 'wb-disc', String(tile.id));
     if (tile.kind === 'shop') {
+      const door = doors[i];
+      if (door) {
+        button.style.setProperty('--door-x', (100 * door.x / layout.width) + 'cqw');
+        button.style.setProperty('--door-y', (100 * door.y / layout.width) + 'cqw');
+        const walk = element('span','wb-shop-walk');
+        walk.style.width = (100 * Math.hypot(door.x,door.y) / layout.width) + 'cqw';
+        walk.style.transform = 'rotate(' + Math.atan2(door.y,door.x) + 'rad)';
+        button.append(walk);
+      }
       const front = element('canvas','wb-storefront');
       front.width = 96;
       front.height = 104;
@@ -499,7 +619,10 @@ function newScene(board, details, match, preview) {
     button.setAttribute('aria-pressed', 'false');
     stage.append(button);
     scene.buttons.push(button);
-    button.addEventListener('click', () => inspectTile(scene, i));
+    button.addEventListener('click', () => {
+      if (!scene.barrierTargets?.size) inspectTile(scene, i);
+      else if (scene.barrierTargets.has(i)) scene.onBarrierSelect?.(i);
+    });
   });
   zoom.addEventListener('click', () => {
     scene.propertySeat = null;
@@ -509,6 +632,21 @@ function newScene(board, details, match, preview) {
     else centerAt(scene, preview ? stops[scene.selected ?? 0] : actorPoint(scene));
     if (scene.selected != null) selectStop(scene, scene.selected);
   });
+  function zoomBy(delta) {
+    const old = scene.camera === 'overview' ? 1 : scene.scale;
+    const next = Math.min(2.6, Math.max(1, Math.round((old + delta)*100)/100));
+    const center = scene.camera === 'browse' ? [
+      (port.scrollLeft + port.clientWidth/2)/stage.clientWidth*100,
+      (port.scrollTop + port.clientHeight/2)/stage.clientHeight*100,
+    ] : actorPoint(scene);
+    scene.scale = next === 1 ? 1.55 : next;
+    scene.cameraRevision++;
+    cameraMode(scene,next === 1 ? 'overview' : scene.camera === 'overview' ? (scene.preview ? 'browse' : 'follow') : scene.camera);
+    if (next === 1) port.scrollTo(0,0);
+    else centerAt(scene,center);
+  }
+  more.addEventListener('click',() => zoomBy(.25));
+  less.addEventListener('click',() => zoomBy(-.25));
   follow.addEventListener('click', () => {
     scene.propertySeat = null;
     scene.inspected = null;
@@ -555,6 +693,7 @@ function newScene(board, details, match, preview) {
 }
 
 function positionPawns(scene, positions) {
+  const {stops} = scene.layout;
   scene.positions = [...positions];
   scene.tokens.forEach((token, seat) => {
     token.hidden = scene.eliminated.has(seat);
@@ -576,7 +715,7 @@ function paintTile(scene, tile) {
   const btn = scene.buttons[tile.id];
   const sign = btn.querySelector('.wb-owner');
   const mine = tile.owner != null && view.players[tile.owner]?.role === 'human';
-  btn.title = tile.name + ' · ' + placeDescription(tile, view.players, view);
+  btn.title = tile.name + ' · 第 ' + tile.id + ' 格 · ' + placeDescription(tile, view.players, view);
   btn.setAttribute('aria-label', btn.title);
   btn.classList.toggle('wb-owned', tile.owner != null);
   btn.classList.toggle('wb-mine', mine);
@@ -633,14 +772,33 @@ function setupPieces(scene, match) {
     scene.tokens.push(token);
   }
   const routes = view.routes || [];
-  const key = JSON.stringify([routes, view.routeChoice?.routeId]);
+  const key = JSON.stringify([routes, view.routeChoice, view.current]);
   if (scene.routeKey !== key) {
     scene.section.querySelector('.wb-key-cut').hidden = !routes.length;
-    for (const label of scene.stage.querySelectorAll('.wb-spur-label')) label.remove();
+    for (const label of scene.stage.querySelectorAll('.wb-spur-label,.wb-route-end')) label.remove();
     for (const route of routes) {
-      const label = element('span', 'wb-spur-label', route.name + ' · ' + (route.parity === 1 ? '奇数轮' : '偶数轮'));
+      const label = element('span', 'wb-spur-label', route.name + ' · ' + (route.open ? route.fare + ' 贝币' : '本轮关闭'));
       label.dataset.route = route.id;
+      const path = scene.layout.bearing(route.from, route.to);
+      const [x, y] = path[Math.floor(path.length / 2)];
+      label.style.left = x + '%';
+      label.style.top = y + '%';
       scene.stage.append(label);
+      if (view.routeChoice?.routeId === route.id) {
+        const options = [['street','A · 沿街',view.routeChoice.streetTo],[route.id,'B · '+route.name,view.routeChoice.shortcutTo]];
+        for (const [id,title,end] of options) {
+          const marker = element('button','wb-route-end',title+' → '+view.board[end].name);
+          marker.type = 'button';
+          marker.dataset.routeAction = id;
+          marker.style.left = scene.layout.stops[end][0] + '%';
+          marker.style.top = scene.layout.stops[end][1] + '%';
+          marker.disabled = view.players[view.current]?.role !== 'human' || scene.board.id !== 'game-board';
+          marker.addEventListener('click', () => {
+            if (!scene.playing) scene.board.dispatchEvent(new CustomEvent('whale-bay:route-choice',{detail:id}));
+          });
+          scene.stage.append(marker);
+        }
+      }
     }
     drawRoutes(scene);
     scene.routeKey = key;
@@ -670,6 +828,8 @@ const attached = s => scenes.get(s.board) === s && s.section.isConnected;
 function setMotion(scene, active) {
   if (scene.playing === active) return;
   scene.playing = active;
+  scene.section.classList.toggle('wb-playing', active);
+  if (scene.view.routeChoice) drawRoutes(scene);
   if (active)
     movingScenes.add(scene);
   else
@@ -755,8 +915,8 @@ function reportStep(scene, entry, phase, tile, step, total, text) {
   } }));
 }
 
-// Frame both ends of an ordinary block. A pawn can cross the screen before the
-// camera needs to pan. Long harbour crossings still keep the actor in view.
+// Keep the actor near the centre of the walking view, with some room above its nameplate.
+// A short block inside this framing stays still; a longer walk pans along with the pawn.
 function frameBlock(scene, destination) {
   const {port, stage} = scene;
   const before = [port.scrollLeft, port.scrollTop];
@@ -764,9 +924,11 @@ function frameBlock(scene, destination) {
   const world = [stage.clientWidth, stage.clientHeight];
   const after = destination.map((percent, axis) => {
     const end = world[axis] * percent / 100;
-    const relative = (end - before[axis]) / size[axis];
-    if (relative >= (axis ? .31 : .23) && relative <= .78) return before[axis];
-    return Math.max(0, Math.min(world[axis] - size[axis], end - size[axis] * (axis ? .58 : .5)));
+    const anchor = axis ? .58 : .5;
+    const centered = end - size[axis] * anchor;
+    const slack = size[axis] * (axis ? .10 : .14);
+    if (Math.abs(centered - before[axis]) <= slack) return before[axis];
+    return Math.max(0, Math.min(world[axis] - size[axis], centered));
   });
   return {before, after, size, world, revision:scene.cameraRevision};
 }
@@ -945,6 +1107,7 @@ function flashBalances(scene, changes, eventKind) {
 }
 
 async function travel(scene, entry, epoch) {
+  const {stops, bearing} = scene.layout;
   const { move, seat } = entry;
   const current = () => scene.epoch === epoch && attached(scene) && !document.hidden;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -962,6 +1125,7 @@ async function travel(scene, entry, epoch) {
   function settle() {
     if (settled) return;
     settled = true;
+    if (entry.barrierHit) paintBarrier(scene, entry.barrierHit.tile, null);
     const changes = Array.from(cashLeft, ([seat,delta]) => ({seat,delta})).filter(change => change.delta);
     creatureSpoke = flashBalances(scene, changes, entry.event?.kind);
     revealPlots(scene, entry);
@@ -972,6 +1136,7 @@ async function travel(scene, entry, epoch) {
     }
   }
   const player = scene.view.players[seat].name;
+  if (entry.barrierPlaced) paintBarrier(scene, entry.barrierPlaced.tile, entry.barrierPlaced.seat);
   scene.round = entry.round ?? scene.round;
   let tile = move?.from ?? scene.positions[seat];
   const nameAt = index => scene.plots[index]?.name || '';
@@ -993,7 +1158,8 @@ async function travel(scene, entry, epoch) {
       reportStep(scene, entry, 'roll', tile, 0, total, player + how + values.join(' + ') + '，从' + nameAt(tile) + '出发' + departureCash + '。');
       cue(scene, 'roll');
     } else {
-      const way = move.kind === 'ferry' ? '搭船横渡' : move.kind === 'bridge' ? '穿过栈桥' : '沿街步行';
+      const way = move.kind === 'ferry' ? '搭船横渡' : move.kind === 'bridge' ? '穿过栈桥' :
+        move.kind === 'barrier' ? '原地停留' : '沿街步行';
       reportStep(scene, entry, 'roll', tile, 0, total, player + '从' + nameAt(tile) + way + departureCash + '。');
       if (move.kind === 'ferry' || move.kind === 'bridge') cue(scene, move.kind);
     }
@@ -1030,6 +1196,7 @@ async function travel(scene, entry, epoch) {
       scene.buttons[tile]?.classList.remove('wb-footfall');
       scene.buttons[to].classList.add('wb-visited', 'wb-footfall');
       scene.positions[seat] = to;
+      if (entry.barrierHit?.tile === to) paintBarrier(scene, to, null);
       positionPawns(scene, scene.positions);
       scene.point = stops[to];
       tile = to;
@@ -1063,10 +1230,17 @@ function syncScene(scene, selectCurrent = false) {
   const {view} = scene;
   scene.round = view.round;
   syncPlots(scene);
+  const blocks = new Map((view.barriers || []).map(block => [block.tile, block.seat]));
+  scene.buttons.forEach((_, tile) => paintBarrier(scene, tile, blocks.get(tile)));
   syncBalances(scene);
   syncEliminations(scene);
   highlightActor(scene, view.current);
   positionPawns(scene, view.players.map(p => p.position));
+  if (view.routeChoice && view.players[view.current]?.role === 'human' && scene.camera === 'follow') {
+    scene.autoRouteOverview = true;
+    cameraMode(scene,'overview');
+    scene.port.scrollTo(0,0);
+  }
   for (const token of scene.tokens) token.querySelector('.wb-piece-name').textContent = token.title;
   scene.point = null;
   if (scene.camera === 'follow') centerAt(scene, actorPoint(scene), !selectCurrent);
@@ -1100,7 +1274,8 @@ async function playTrail(scene) {
 export function renderBoard({ match, board, details, preview = false, live = board.id === 'board' }) {
   const view = match.view;
   let scene = scenes.get(board);
-  const fresh = !scene || scene.matchId !== match.id || scene.section.parentElement !== board || scene.preview !== preview;
+  const fresh = !scene || scene.matchId !== match.id || scene.section.parentElement !== board || scene.preview !== preview ||
+    scene.section.dataset.mapId !== (view.mapId || 'harbor');
   if (fresh) {
     if (scene) {
       if (scene.playing) cancelMotion(scene);
@@ -1112,6 +1287,10 @@ export function renderBoard({ match, board, details, preview = false, live = boa
   }
   scene.match = match;
   scene.view = view;
+  if (scene.autoRouteOverview && !view.routeChoice) {
+    if (scene.camera === 'overview') cameraMode(scene,'follow');
+    scene.autoRouteOverview = false;
+  }
   scene.live = live;
   setupPieces(scene, match);
   const seq = view.seq ?? 0;

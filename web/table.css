@@ -76,6 +76,14 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .roll-die { flex:none; width:29px; height:29px; border:2px solid #f7dfaa; border-radius:6px; transform:rotate(-10deg); background-color:#fff4d7; background-image:radial-gradient(circle at 27% 26%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 72% 26%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 50% 50%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 27% 73%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 72% 73%,#924625 2.2px,transparent 2.9px); box-shadow:1px 2px 0 #c3aa78 }
 .bag-balance { color:#596652; margin:0 0 12px }
 .bag-stock { display:grid; gap:10px }
+#barrier-pick:not([hidden]) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px;
+  padding:7px 12px; color:#433c28; background:#fbefd2; border-bottom:1px solid #d9c699;
+}
+.workspace .map-section:has(> #barrier-pick:not([hidden])) { grid-template-rows:auto auto minmax(0,1fr) auto }
+#barrier-pick label {font-weight:700;}
+#barrier-pick select,#barrier-pick button {min-height:30px; border:1px solid #ada487; border-radius:5px; background:#fffcf5; padding:3px 8px; color:inherit;}
+#barrier-pick #barrier-confirm {background:#26594e; color:#fff; border-color:#26594e;}
 .bag-item { padding:12px 14px; border:1px solid #c7b999; border-radius:7px; background:#fffaeb }
 .bag-item h3 { display:flex; align-items:center; gap:10px; margin:0; font-size:17px }
 .bag-item h3 small { margin-left:auto; font-size:12px; color:#506650 }
@@ -109,7 +117,9 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .facts dd { margin: 0; font-weight: 700; font-size: 14px }
 #start-form { display: grid; gap: 13px }
 .field,.invite { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px }
-.field select { color: var(--ink); border: 1px solid #a8b1a0; border-radius: 5px; padding: 5px 7px; min-height: 34px; background: #fffdf5 }
+.field select,.field input[type=number] { color: var(--ink); border: 1px solid #a8b1a0; border-radius: 5px; padding: 5px 7px; min-height: 34px; background: #fffdf5 }
+.field input[type=number] { width: 9em }
+.level-description { margin: -5px 0 0; color: #465950; font-size: 12px; line-height: 1.45 }
 .invite { justify-content: flex-start; position: relative; cursor: pointer; width: fit-content; min-height: 32px }
 .invite input { position: absolute; opacity: 0; width: 32px; height: 24px }
 .switch { display: inline-block; width: 32px; height: 19px; background: #c0c6b6; border: 1px solid #849380; border-radius: 15px; padding: 2px; flex: none }

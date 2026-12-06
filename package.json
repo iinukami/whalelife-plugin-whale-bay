@@ -1,6 +1,6 @@
 {
   "name": "whalelife-plugin-whale-bay-shops",
-  "version": "0.8.5",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
@@ -11,6 +11,6 @@
     "test:host": "node --test --test-concurrency=1 tests/host-smoke.mjs tests/input-context.mjs tests/decision-cost.mjs",
     "test:cost": "node --test --test-concurrency=1 tests/decision-cost.mjs tests/season-cost.mjs",
     "test:target-cost": "node --test tests/target-season-benchmark.mjs",
-    "test:browser": "node --test --test-concurrency=1 tests/browser-ui.mjs tests/feed-browser.mjs tests/board-playback.mjs tests/trade-bag-browser.mjs tests/resume-browser.mjs tests/session-preference.mjs tests/visible-walk.mjs"
+    "test:browser": "node --test --test-concurrency=1 tests/browser-ui.mjs tests/feed-browser.mjs tests/board-playback.mjs tests/trade-bag-browser.mjs tests/resume-browser.mjs tests/session-preference.mjs tests/visible-walk.mjs tests/maps-bag-browser.mjs tests/atlas-window-browser.mjs"
   }
 }

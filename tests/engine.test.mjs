@@ -292,17 +292,17 @@ test('固定种子的整局：在场店主能走到结算，机器策略只选�
   assert.equal(soloOutcomes.size, 2);
 });
 
-test('同一业主相邻的店合收一次，公共格隔断；收购向原主交足溢价并即刻拆分连铺', () => {
+test('同一业主的店跨公共格、跨码头合收，收购向原主交足溢价并即刻拆分连铺', () => {
   const state = newGame(duel, 9);
   for (const id of [7,9,10,11,23,1]) state.shops[id] = {owner:1, level:id === 10 ? 2 : 1};
   state.players[0].cash = 1000;
   state.players[0].position = 8;
   const tiles = view(state).board;
-  assert.equal(tiles[7].chain, undefined);
-  assert.equal(tiles[1].chain, undefined);
-  assert.equal(tiles[23].chain, undefined);
-  assert.deepEqual(tiles[10].chain, [9,10,11]);
-  const fee = 2*18 + 38 + 2*22;
+  assert.deepEqual(tiles[7].chain, [7,9,10,11]);
+  assert.deepEqual(tiles[1].chain, [23,1]);
+  assert.deepEqual(tiles[23].chain, [23,1]);
+  assert.deepEqual(tiles[10].chain, [7,9,10,11]);
+  const fee = 2*16 + 2*18 + 38 + 2*22;
   assert.equal(tiles[10].chainRent, fee);
   assert.equal(tiles[10].buyoutPrice, 300);
 
@@ -346,12 +346,12 @@ test('同一业主相邻的店合收一次，公共格隔断；收购向原主�
 test('落到集市才可买一枚遥控骰，收入先结、买完换席，经过和岔路均不进货', () => {
   const state = newGame(duel, 29);
   assert.deepEqual(state.players.map(player => player.inventory), [{compass:1},{compass:1}]);
-  assert.deepEqual(view(state).items.map(item => [item.id,item.name,item.price]), [['compass','遥控骰',24]]);
+  assert.deepEqual(view(state).items.map(item => [item.id,item.name,item.price]), [['compass','遥控骰',24],['barrier','路障',48]]);
   assert.throws(() => act(state,'stock-compass'), /不可用/);
   assert.throws(() => act(state,'use-wind'), /不可用/);
   const landed = act(state,'use-compass-6').state;
   assert.equal(landed.phase,'market');
-  assert.deepEqual(ids(landed),['stock-compass','pass']);
+  assert.deepEqual(ids(landed),['stock-compass','stock-barrier','pass']);
   assert.equal(landed.players[0].cash,startingCash+18);
   assert.equal(landed.players[0].inventory.compass,0);
   const bought = act(landed,'stock-compass').state;
@@ -565,7 +565,7 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   assert.deepEqual(summary.地图[1], ['船票小亭',0,2,20,174]);
   assert.deepEqual(summary.地图[22], ['潮纹陶社',1,2,50,388]);
   assert.deepEqual(summary.地图[4], ['海盐冰室',75,14]);
-  assert.deepEqual(summary.连铺.街段, [[1,2,32]]);
+  assert.deepEqual(summary.连铺.街段, [[[1,2],32]]);
   assert.deepEqual(summary.席况[1], [0,700,894,1,{'1号鲸鲸（本席）':{'可抵店费':10}}]);
   assert.deepEqual(summary.本席收入, {经过码头:91, 落在集市:38});
   assert.deepEqual(summary.捷径, {名:'横湾渡船',从:6,到:15,费:18});

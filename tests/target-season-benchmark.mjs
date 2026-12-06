@@ -13,7 +13,9 @@ import { decodeTable } from './model-table.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const shops083 = '72647b39658b15ac4e8d911601b1db0e2139db8b';
+const shops084 = '3d7cf4376fa03c022422dce03d6965fd23a10e7a';
 const games019 = 'cf5b0c161b06687cecc666727ad7b3622ff4aada';
+const games0110 = 'dd2cb05599f59126a80f60094f395da87d99653d';
 const at = '2026-01-01T00:00:00.000Z';
 const load = (root, path) => import(pathToFileURL(join(root, path)));
 
@@ -30,10 +32,11 @@ async function extractModules(root, revision, dest, folders) {
   return dest;
 }
 
-function initialRun(engine, parent, estimateTokens) {
+function initialRun(engine, parent, estimateTokens, settings = {}) {
+  const state = engine.newGame({inviteWhale:true,botCount:2,...settings},1);
   return {
-    engine, parent, estimateTokens, state:engine.newGame({inviteWhale:true,botCount:2},1),
-    events:[{seq:1,at,round:1,kind:'system',seat:null,text:'4 位玩家已入座'}],
+    engine, parent, estimateTokens, state,
+    events:[{seq:1,at,round:1,kind:'system',seat:null,text:state.players.length + ' 位玩家已入座'}],
     requests:[], forced:0, planned:0, nextPlan:null,
   };
 }
@@ -129,13 +132,14 @@ async function playStep(run, desk, choice) {
       automatic = 'forced';
       run.forced++;
     } else {
-      const modelView = engine.modelView(desk,{seat,mode:'turn',recentActionTexts:parent.recentActionTexts(events,'turn')});
+      const modelView = run.fullPrompt ? desk : engine.modelView(desk,{seat,mode:'turn',recentActionTexts:parent.recentActionTexts(events,'turn')});
       const modelActions = await engine.modelActions?.(desk,{seat});
       const whale = parent.createWhale({tools:{registerTransient(){}}, sessions:{transientTaskData:true,
         async runTransient(input) {
           const packet = input.task.data;
           checkPacket(packet,desk,events,modelActions);
-          checkQuote(packet.view,run,desk);
+          if (run.fullPrompt) assert.deepEqual(packet.view.board,desk.board);
+          else checkQuote(packet.view,run,desk);
           const json = JSON.stringify(packet);
           const variant = packet.view.actionOptions && modelActions.variants.find(option => option.id === action);
           // Exercise both supported reply forms for the two voluntary target declarations.
@@ -196,10 +200,14 @@ test('同一购地策略走完十八轮，逐步核对行动、资产、父插�
   const oldGames = process.env.WHALELIFE_BASE_GAMES ||
     await extractModules(games,games019,join(scratch,'games'),['src']);
   const oldParent = await load(oldGames,'src/whale.mjs');
-  const currentEngine = await load(repo,'src/engine.mjs');
+  const compactGames = await extractModules(games,games0110,join(scratch,'games0110'),['src']);
+  // Both engines in this historical comparison must implement the rules that
+  // produced the original 153 moves, including old rent and market inventory.
+  const comparable = await extractModules(repo,shops084,join(scratch,'shops084'),['src','vendor']);
+  const optimizedEngine = await load(comparable,'src/engine.mjs');
   const baseline = initialRun(await load(oldGame,'src/engine.mjs'),oldParent,estimateTokens);
-  const childOnly = initialRun(currentEngine,oldParent,estimateTokens);
-  const combined = initialRun(currentEngine,await load(games,'src/whale.mjs'),estimateTokens);
+  const childOnly = initialRun(optimizedEngine,oldParent,estimateTokens);
+  const combined = initialRun(optimizedEngine,await load(compactGames,'src/whale.mjs'),estimateTokens);
   while (baseline.state.phase !== 'finished') {
     assert.ok(baseline.events.length <= 153);
     const oldView = baseline.engine.view(baseline.state);
@@ -224,6 +232,58 @@ test('同一购地策略走完十八轮，逐步核对行动、资产、父插�
   assert.deepEqual(stats(baseline),{rounds:18,moves:153,requests:38,forced:3,planned:1,
     tokens:107343,bytes:249091,targetRolls:6,targetRollTokens:17890,targetRollBytes:41900});
   t.diagnostic(JSON.stringify({baseline:stats(baseline),childOnly:stats(childOnly),combined:stats(combined),
+    gameRevisions:[shops083,shops084], parentRevisions:[games019,games0110],
     prompts:{baseline:promptStats(baseline),childOnly:promptStats(childOnly),combined:combinedPrompts},
     scope:'tokens 为父插件首笔 task.data 估算。instructions 另计 task.text。固定策略和模型替身，无供应商推理、缓存或账单。'}));
+});
+
+// Spend the starting die to reach a real market on either map. Buy one
+// barrier there and deploy it using the ordinary first decision of a later turn.
+function barrierSeasonChoice(run, desk) {
+  const whale = desk.players[desk.current];
+  if (whale.role !== 'whale') return fixedChoice(run,desk);
+  if (desk.round === 1 && desk.phase === 'roll') return {action:'use-compass-6'};
+  if (desk.round === 1 && desk.phase === 'route') return {action:'street'};
+  if (desk.phase === 'market' && !run.requests.some(r => r.action === 'stock-barrier') &&
+      desk.actions.some(option => option.id === 'stock-barrier')) return {action:'stock-barrier'};
+  if (desk.phase === 'roll' && whale.inventory?.barrier) {
+    const note = run.engine.modelView(desk).路障选点;
+    const target = note.选点.find(([id,odds]) => id !== whale.position && odds === 36);
+    return {action:'place-barrier-' + (target?.[0] ?? whale.position)};
+  }
+  return fixedChoice(run,desk);
+}
+
+test('两张现版地图逐步对比完整公开盘面和决策摘要，路障选格不增加模型请求', async t => {
+  const host = process.env.WHALELIFE_HOST, games = process.env.WHALELIFE_GAMES;
+  assert.ok(host && games,'请设置 WHALELIFE_HOST 和 WHALELIFE_GAMES');
+  const {estimateTokens} = await load(host,'core/memory-engine.ts');
+  const engine = await load(repo,'src/engine.mjs'), parent = await load(games,'src/whale.mjs');
+  for (const [mapId,botCount] of [['harbor',2],['island',4]]) {
+    const compact = initialRun(engine,parent,estimateTokens,{mapId,botCount});
+    const full = initialRun(engine,parent,estimateTokens,{mapId,botCount});
+    full.fullPrompt = true;
+    while (compact.state.phase !== 'finished') {
+      assert.ok(compact.events.length < 400);
+      const desk = engine.view(compact.state), choice = barrierSeasonChoice(compact,desk);
+      await playStep(compact,desk,choice);
+      const other = engine.view(full.state);
+      assert.deepEqual(barrierSeasonChoice(full,other),choice);
+      await playStep(full,other,choice);
+      assert.deepEqual(compact.state,full.state);
+      assert.deepEqual(compact.events.at(-1),full.events.at(-1));
+    }
+    assert.deepEqual(compact.requests.map(r => r.action),full.requests.map(r => r.action));
+    const placements = compact.requests.filter(r => r.action.startsWith('place-barrier-'));
+    assert.equal(placements.length,1);
+    assert.equal(compact.requests.filter(r => r.action === 'stock-barrier').length,1);
+    assert.ok(stats(compact).tokens < stats(full).tokens);
+    const plain = compact.requests.filter(r => r.phase === 'roll' && !r.action.startsWith('place-barrier-'));
+    t.diagnostic(JSON.stringify({mapId,seats:botCount+2,summary:stats(compact),full:stats(full),
+      placement:{round:placements[0].round,action:placements[0].action,inputTokens:placements[0].tokens},
+      ordinaryRollRequests:plain.length,ordinaryRollMeanInputTokens:plain.length ?
+        Math.round(plain.reduce((sum,r) => sum + r.tokens,0) / plain.length) : null,
+      rankings:engine.view(compact.state).rankings,
+      scope:'同规则，同一模型替身；token 为首笔 task.data 输入估算，无实际计费。'}));
+  }
 });

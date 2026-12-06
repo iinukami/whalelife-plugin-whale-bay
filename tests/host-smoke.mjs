@@ -20,6 +20,7 @@ test('independent package loads, plays, survives reload, and releases its regist
     for (const [name, mime] of [
       ['table.js','javascript'],['table.css','text/css'],['board.js','javascript'],['board.css','text/css'],
       ['sound.js','javascript'],['pawns.js','javascript'],['pawns.css','text/css'],['harbour-atlas.webp','image/webp'],
+      ['table-window.js','javascript'],['atlas-layout.js','javascript'],['harbour-clear.webp','image/webp'],['harbour-island.webp','image/webp'],
     ]) {
       const response = await request('/plugins/games/' + gameId + '/' + name);
       assert.equal(response.status, 200);

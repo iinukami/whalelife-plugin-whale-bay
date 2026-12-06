@@ -134,7 +134,8 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       assert.ok(steps.every(e => e.actor === e.seat && Number(e.footfall) === e.tile));
       const followed = steps.filter(e => e.camera === 'follow');
       assert.ok(followed.length && followed.every(e => e.inView), '跟随时每步均能看到行动棋子');
-      assert.ok(new Set(followed.map(e => e.scroll.join(','))).size > 2, '镜头随路线移动');
+      const cameraPositions = [...new Set(followed.map(e => e.scroll.join(',')))];
+      assert.ok(cameraPositions.length > 2, '镜头随路线移动，逐格停靠时记录到的镜头位置：' + cameraPositions.join(' / '));
 
       const purchased = [];
       for (const frame of frames.filter(f => f.event)) {

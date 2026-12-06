@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { playbackFrame, renderBoard, renderPlayers, renderRanking } from './board.js';
+import { focusBoardTile, playbackFrame, renderBoard, renderPlayers, renderRanking, setBarrierTargets } from './board.js';
+import { attachTableWindow } from './table-window.js';
 import { attachSound } from './sound.js';
 import { attachVoice } from './voice.js';
 import { mountPawnPicker, pawnIcon } from './pawns.js';
@@ -19,7 +20,11 @@ const rollPrompt = byId('roll-prompt');
 const bagButton = byId('bag-open');
 const bots = byId('bot-count');
 const invite = byId('invite-whale');
+const mapSelect = byId('level-map');
+const seasonMode = byId('season-mode');
+const customRounds = byId('custom-rounds');
 const gameBoard = byId('game-board');
+const tableWindow = attachTableWindow(dialog, tile => focusBoardTile(gameBoard,tile));
 const details = byId('tile-details');
 const notes = byId('notes');
 const chatInput = byId('chat-input');
@@ -40,8 +45,20 @@ let rosterKey = '';
 let actionKey = '';
 let controlsKey = '';
 let botChoice = false;
+let pendingSetup;
+const setupStorage = 'whale-bay:pending-start';
+function fillSeason(settings) {
+  mapSelect.value = settings.mapId;
+  seasonMode.value = settings.roundLimit === null ? 'survival' : settings.roundLimit === 18 ? 'classic' : 'custom';
+  if (settings.roundLimit != null) customRounds.value = String(settings.roundLimit);
+}
+try {
+  pendingSetup = JSON.parse(sessionStorage.getItem(setupStorage));
+  if (pendingSetup) fillSeason(pendingSetup);
+} catch { pendingSetup = null; }
 let dialogKind;
 let bagKey = '';
+let barrierTurn = null;
 let noteFilter = 'all';
 let processedEvents = 0;
 let followNotes = true;
@@ -160,10 +177,14 @@ function installWindow() {
       try { window.top.location.replace(location.href); } catch { /* The explicit link also works after a user gesture. */ }
     }
   }
-  byId('maximize').addEventListener('click', () => {
-    setWindowMode(true);
-    if (!document.fullscreenElement && document.fullscreenEnabled) {
-      document.documentElement.requestFullscreen?.().catch(() => { /* The page-sized window remains available. */ });
+  byId('maximize').addEventListener('click', async () => {
+    if (document.fullscreenElement) return;
+    try {
+      await document.documentElement.requestFullscreen();
+      setWindowMode(Boolean(document.fullscreenElement));
+    } catch {
+      setWindowMode(true);
+      notice('当前窗口限制了原生全屏，游戏已铺满页面。可在独立窗口中使用全屏。');
     }
   });
   byId('restore').addEventListener('click', () => {
@@ -187,7 +208,24 @@ function installWindow() {
   gameBoard.addEventListener('whale-bay:sound', event => {
     if (separateWindow && !separateWindow.closed) event.stopPropagation();
   });
-  document.addEventListener('fullscreenchange', () => setWindowMode(Boolean(document.fullscreenElement)));
+  gameBoard.addEventListener('whale-bay:route-choice', event => playChoice(event.detail));
+  gameBoard.addEventListener('whale-bay:open-info', () => { if (!dialog.open) openInformation(); });
+  gameBoard.addEventListener('whale-bay:fullscreen', async () => {
+    if (document.body.classList.contains('wb-map-fullscreen')) {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      document.body.classList.remove('wb-map-fullscreen');
+      return;
+    }
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      document.body.classList.add('wb-map-fullscreen');
+      if (ownMatch() && !dialog.open) { openInformation(); tableWindow.float(); }
+    } catch { notice('当前窗口限制了原生全屏。请在独立窗口中打开全屏地图。'); }
+  });
+  document.addEventListener('fullscreenchange', () => {
+    setWindowMode(Boolean(document.fullscreenElement));
+    if (!document.fullscreenElement) document.body.classList.remove('wb-map-fullscreen');
+  });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !dialog.open && !document.fullscreenElement) setWindowMode(false);
   });
@@ -196,6 +234,7 @@ function installWindow() {
 
 function updateSetup() {
   const info = gameInfo();
+  const recover = recoverSetup(ownMatch());
   const limits = info?.seating?.botCount;
   const blocked = state?.active && !fullySettled(state.active) && state.active.gameId !== gameId;
   const key = JSON.stringify(limits);
@@ -206,11 +245,64 @@ function updateSetup() {
     bots.replaceChildren(...options);
   }
   if (limits && !botChoice) bots.value = String(invite.checked ? limits.defaultWithWhale : limits.defaultWithoutWhale);
-  bots.disabled = busy || !limits;
-  invite.disabled = busy || !info;
+  if (recover) {
+    invite.checked = ownMatch().view.players.some(player => player.role === 'whale');
+    bots.value = String(ownMatch().view.players.filter(player => player.role === 'bot').length);
+  }
+  bots.disabled = busy || recover || !limits;
+  invite.disabled = busy || recover || !info;
+  mapSelect.disabled = seasonMode.disabled = busy;
+  const custom = seasonMode.value === 'custom', survival = seasonMode.value === 'survival';
+  byId('rounds-field').hidden = !custom;
+  customRounds.disabled = !custom || busy;
+  byId('survival-info').hidden = !survival;
+  const map = preview?.maps?.[mapSelect.value];
+  if (map) textIfChanged(byId('level-description'), map.routes.map(r => (r.parity ? '奇数轮' : '偶数轮') +
+    '从' + preview.board[r.from].name + '可经' + r.name + '到' + preview.board[r.to].name + '，' + r.fare + ' 贝币').join('。') + '。');
+  const limit = selectedLimit();
+  textIfChanged(byId('round-count'), survival ? '不限轮' : Number.isSafeInteger(limit) && limit > 0 ? limit + ' 轮' : '待填写');
+  textIfChanged(start.firstElementChild, recover ? '确认本桌设置' : '开一桌');
   byId('occupied').hidden = !blocked && Boolean(info || !state);
   byId('occupied').textContent = blocked ? '当前桌由《' + state.active.title + '》占用。' : !info ? '游戏暂未启用。' : '';
-  start.disabled = busy || !info || Boolean(state.busy || blocked || (state.active && !fullySettled(state.active)));
+  start.disabled = busy || !info || Boolean(state?.busy || blocked || (state?.active && !fullySettled(state.active) && !recover)) ||
+    (survival ? !invite.checked && Number(bots.value) === 0 : !Number.isSafeInteger(limit) || limit < 1);
+}
+
+function selectedLimit() {
+  return seasonMode.value === 'survival' ? null : seasonMode.value === 'classic' ? 18 : customRounds.valueAsNumber;
+}
+
+function savePending(value) {
+  const previous = pendingSetup;
+  pendingSetup = value;
+  try {
+    if (value) sessionStorage.setItem(setupStorage, JSON.stringify(value));
+    else sessionStorage.removeItem(setupStorage);
+    if (value?.id) localStorage.setItem(setupStorage + ':' + value.id, JSON.stringify(value));
+    else if (previous?.id) localStorage.removeItem(setupStorage + ':' + previous.id);
+  } catch { /* The current page can still finish opening its table. */ }
+}
+
+function recoverSetup(match) {
+  if (!match) return false;
+  if (!match.view.actions.some(action => action.id.startsWith('configure-'))) {
+    if (pendingSetup?.id === match.id) savePending(null);
+    return false;
+  }
+  if (pendingSetup?.id !== match.id) {
+    try {
+      const sameTable = JSON.parse(localStorage.getItem(setupStorage + ':' + match.id));
+      if (sameTable?.id === match.id) { pendingSetup = sameTable; fillSeason(sameTable); }
+    } catch { /* Unavailable shared storage only affects cross-window recovery. */ }
+  }
+  if (!pendingSetup) return false;
+  if (pendingSetup.id) return pendingSetup.id === match.id;
+  return match.id !== pendingSetup.previous && (state.history[1]?.id ?? null) === pendingSetup.previous &&
+    Date.parse(match.startedAt) >= pendingSetup.at - 3000;
+}
+
+function roundLabel(view, round = view.round) {
+  return '第 ' + round + (view.rounds === null ? ' 轮 · 无限生存' : ' / ' + view.rounds + ' 轮');
 }
 
 function hasRetiredDice(match) {
@@ -218,7 +310,7 @@ function hasRetiredDice(match) {
 }
 
 function drawMap(match, isPreview) {
-  const key = [match.id, match.version, match.view.seq, match.view.lastEvent?.seq].join('/');
+  const key = [match.id, match.version, match.view.mapId, match.view.rounds, match.view.seq, match.view.lastEvent?.seq].join('/');
   if (key === boardKey) return;
   // Historical 0.3.1 states have the same plots and no route metadata.
   const view = { ...match.view, routes:match.view.routes ?? preview?.routes };
@@ -232,12 +324,15 @@ function drawMap(match, isPreview) {
 }
 
 function showSetup() {
+  cancelBarrierPick();
   rollPrompt.hidden = true;
   bagButton.hidden = true;
   playing.hidden = true;
   setup.hidden = false;
   textIfChanged(byId('map-mode'), '开局预览');
-  if (preview) drawMap({ id:'preview', preview:true, view:preview }, true);
+  if (preview) drawMap({ id:'preview', preview:true, view:{
+    ...preview, ...preview.maps?.[mapSelect.value], mapId:mapSelect.value, rounds:selectedLimit(),
+  } }, true);
   updateSetup();
 }
 
@@ -247,6 +342,36 @@ function playChoice(id, fromBag = false) {
       match.view.players[match.view.current]?.role !== 'human' || !match.view.actions.some(choice => choice.id === id)) return;
   if (fromBag && id.startsWith('use-')) dialog.close();
   void send({op:'action', id:match.id, version:match.version, action:id});
+}
+
+function cancelBarrierPick() {
+  if (!barrierTurn) return;
+  barrierTurn = null;
+  byId('barrier-pick').hidden = true;
+  setBarrierTargets(gameBoard, []);
+}
+
+function placeSelectedBarrier(tile) {
+  const match = ownMatch();
+  if (!match || barrierTurn?.id !== match.id || barrierTurn.seq !== match.view.seq) return;
+  const id = 'place-barrier-' + tile;
+  cancelBarrierPick();
+  playChoice(id);
+}
+
+function pickBarrier(match, choices) {
+  if (!choices.length) return;
+  const select = byId('barrier-tile');
+  const ids = choices.map(action => Number(action.id.slice('place-barrier-'.length)));
+  select.replaceChildren(...choices.map((action, i) => new Option(action.label + ' · 第 ' + ids[i] + ' 格', String(ids[i]))));
+  const current = match.view.players[match.view.current];
+  if (ids.includes(current.position)) select.value = String(current.position);
+  dialog.close();
+  barrierTurn = {id:match.id, seq:match.view.seq};
+  rollPrompt.hidden = true;
+  byId('barrier-pick').hidden = false;
+  setBarrierTargets(gameBoard, ids, placeSelectedBarrier);
+  select.focus({preventScroll:true});
 }
 
 function renderBag() {
@@ -268,7 +393,7 @@ function renderBag() {
   const stock = element('div', null, 'bag-stock');
   const item = view.items?.find(entry => entry.id === 'compass');
   dialogBody.replaceChildren(element('p', '余额 ' + me.cash + ' 贝币' +
-    (item ? ' · 停在集市可花 ' + item.price + ' 贝币补一枚' : ''), 'bag-balance'), stock);
+    (item ? ' · 集市遥控骰 ' + item.price + ' 贝币' : ''), 'bag-balance'), stock);
   if (item) {
     const row = element('section', null, 'bag-item');
     row.dataset.item = item.id;
@@ -288,13 +413,28 @@ function renderBag() {
     row.append(heading, element('p', item.description), controls);
     stock.append(row);
   }
+  const barrier = view.items?.find(entry => entry.id === 'barrier');
+  if (barrier) {
+    const row = element('section', null, 'bag-item');
+    row.dataset.item = barrier.id;
+    const heading = element('h3', barrier.name);
+    heading.append(element('small', '持有 ' + (me.inventory?.barrier ?? 0)));
+    const choices = view.actions.filter(choice => choice.id.startsWith('place-barrier-'));
+    const use = button('选位置放路障', 'primary', () => pickBarrier(match, choices));
+    use.disabled = !canAct || !choices.length;
+    const controls = element('div', null, 'bag-actions');
+    controls.append(use);
+    row.append(heading, element('p', barrier.description + '　集市售价 ' + barrier.price + ' 贝币。'), controls);
+    stock.append(row);
+  }
 }
 
 function renderActions(match) {
   const view = match.view;
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
   const available = mine && !match.finished && !busy && !state.busy && !resumeQuietly && movingMatchId !== match.id;
-  rollPrompt.hidden = !available || !view.actions.some(choice => choice.id === 'roll');
+  if (barrierTurn && (barrierTurn.id !== match.id || barrierTurn.seq !== view.seq || !available)) cancelBarrierPick();
+  rollPrompt.hidden = Boolean(barrierTurn) || !available || !view.actions.some(choice => choice.id === 'roll');
   bagButton.disabled = movingMatchId === match.id || busy || resumeQuietly;
   if (movingMatchId === match.id) {
     if (actionKey !== 'moving') {
@@ -312,8 +452,9 @@ function renderActions(match) {
   actions.replaceChildren();
   if (mine && !match.finished) {
     for (const [i, choice] of view.actions.entries()) {
-      if (choice.id === 'roll' || choice.id.startsWith('use-') ||
+      if (choice.id === 'roll' || choice.id.startsWith('use-') || choice.id.startsWith('place-barrier-') ||
           (choice.id.startsWith('stock-') && view.phase !== 'market')) continue;
+      if (choice.id.startsWith('configure-')) continue;
       const label = choice.id === 'buyout' && hasRetiredDice(match) ? '查看新收购价' : choice.label;
       const control = button(label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
@@ -364,16 +505,16 @@ function presentTurn(match) {
     const actor = match.view.players[motionStep?.seat];
     textIfChanged(byId('turn-label'), actor ? actor.name + '的行动' : '正在走棋');
     textIfChanged(byId('turn-copy'), motionStep?.text || '');
-    if (motionStep?.round) textIfChanged(byId('turn-round'), '第 ' + motionStep.round + ' / ' + match.view.rounds + ' 轮');
+    if (motionStep?.round) textIfChanged(byId('turn-round'), roundLabel(match.view, motionStep.round));
     renderActions(match);
     return;
   }
   const { view } = match, current = view.players[view.current];
   const spectating = view.players.some(player => player.role === 'human' && player.eliminated);
   textIfChanged(byId('map-mode'), match.finished ? '已打烊' : spectating ? '已出局 · 观战中' : '营业中');
-  textIfChanged(byId('turn-round'), '第 ' + view.round + ' / ' + view.rounds + ' 轮' + (view.phase === 'event' ? '　·　港湾事件' : ''));
+  textIfChanged(byId('turn-round'), roundLabel(view) + (view.phase === 'event' ? '　·　港湾事件' : ''));
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
-  const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', market:'补一枚遥控骰吗？', event:view.lastEvent?.title || '街头抉择' };
+  const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', market:'要在集市补货吗？', event:view.lastEvent?.title || '街头抉择' };
   textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
   let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
   if (view.phase === 'buyout' && hasRetiredDice(match)) {
@@ -440,7 +581,7 @@ function render() {
     chatInput.value = '';
     resetNotes('all');
   }
-  if (match) renderGame(match);
+  if (match && !recoverSetup(match)) renderGame(match);
   else showSetup();
   if (dialog.open && dialogKind === 'setup') updateSetup();
   if (dialog.open && dialogKind === 'bag') renderBag();
@@ -462,7 +603,26 @@ async function refresh() {
   render();
 }
 
-async function send(command) {
+async function confirmSeason(id, settings) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const {active} = await json(api);
+    if (active?.id !== id || active.gameId !== gameId) throw Error('活动会话已切换，未更改其他桌的设置。');
+    const action = active.view.actions.find(choice => choice.id.startsWith('configure-'));
+    if (!action) {
+      if (active.view.mapId === settings.mapId && active.view.rounds === settings.roundLimit) return;
+      throw Error('本桌已在另一个窗口开始，请核对当前地图和轮数。');
+    }
+    await json('./setup', {key:action.id.slice('configure-'.length), mapId:settings.mapId, roundLimit:settings.roundLimit});
+    try {
+      await json(api, {op:'action', id, version:active.version, action:action.id});
+      return;
+    } catch (error) {
+      if (attempt) throw error;
+    }
+  }
+}
+
+async function send(command, settings) {
   if (busy || (command.op === 'action' && (resumeQuietly || command.id === movingMatchId))) return false;
   busy = true;
   ++sequence;
@@ -470,9 +630,14 @@ async function send(command) {
   render();
   let ok = false;
   try {
-    await json(api, command);
+    const result = command.op === 'confirmSetup' ? {id:command.id} : await json(api, command);
+    if (settings) {
+      savePending({...pendingSetup, ...settings, id:result.id});
+      await confirmSeason(result.id, settings);
+      savePending(null);
+    }
     ok = true;
-    if (command.op === 'start' && dialog.open) dialog.close();
+    if ((command.op === 'start' || command.op === 'confirmSetup') && dialog.open) dialog.close();
   } catch (error) { notice(error.message); }
   finally {
     busy = false;
@@ -482,6 +647,11 @@ async function send(command) {
 }
 
 function showDialog(title) {
+  if (dialogKind !== 'information' && dialogBody.contains(chatPanel)) {
+    // A floating chat leaves the board actionable. Its next command may need another dialog.
+    dialog.close();
+    releaseInformation();
+  }
   dialogBody.replaceChildren();
   byId('dialog-heading').textContent = title;
   if (!dialog.open) dialog.showModal();
@@ -499,8 +669,9 @@ function openStandard(title, path) {
 function updateInformation(match) {
   const {view} = match;
   const frame = playbackFrame(gameBoard, match.id);
+  tableWindow.update(match,frame);
   const current = frame?.current ?? view.current;
-  textIfChanged(byId('info-round'), '第 ' + (frame?.round ?? view.round) + ' / ' + view.rounds + ' 轮');
+  textIfChanged(byId('info-round'), (view.mapName ? view.mapName + ' · ' : '') + roundLabel(view, frame?.round ?? view.round));
   textIfChanged(byId('info-turn'), !frame && match.finished ? '已结算' : view.players[current].name + '的回合');
   textIfChanged(byId('info-seats-label'), '同桌店主 · ' + view.players.length + ' 位');
   const roster = byId('info-roster');
@@ -531,7 +702,7 @@ function openInformation() {
   dialogKind = 'information';
   dialog.classList.add('information-dialog');
   showDialog('对局信息');
-  dialogBody.append(chatPanel);
+  dialogBody.append(chatPanel,tableWindow.side);
   chatTools.hidden = true;
   byId('table-context').hidden = false;
   notice(byId('notice').textContent);
@@ -686,8 +857,8 @@ async function sendChat(e) {
 }
 
 byId('close-dialog').addEventListener('click', () => dialog.close());
-dialog.addEventListener('close', () => {
-  if (dialogBody.contains(chatPanel)) {
+function releaseInformation() {
+    tableWindow.reset();
     setVoiceTable(null);
     for (const id of ['table-context', 'voice-unavailable', 'info-error']) byId(id).hidden = true;
     byId('info-seats').open = false;
@@ -697,7 +868,11 @@ dialog.addEventListener('close', () => {
     dialog.classList.remove('information-dialog');
     notes.scrollTop = followNotes ? notes.scrollHeight : lastReadTop;
     if (!playing.hidden) chatTools.focus({preventScroll:true});
-  }
+}
+dialog.addEventListener('close', () => {
+  // Native close is queued. A modal-to-floating switch has already reopened this very window.
+  if (dialog.open) return;
+  if (dialogBody.contains(chatPanel)) releaseInformation();
   if (dialogBody.contains(pawnPickerRoot) && !byId('start-form').contains(pawnPickerRoot)) {
     byId('pawn-setup').append(pawnPickerRoot);
     pawnPicker.setMatch(null);
@@ -715,8 +890,22 @@ byId('rules-button').addEventListener('click', () => {
   dialogBody.append(element('p', rules || '正在读取游戏规则…'));
 });
 byId('roll-dice').addEventListener('click', () => playChoice('roll'));
+byId('barrier-confirm').onclick = () => placeSelectedBarrier(Number(byId('barrier-tile').value));
+function dismissBarrierPick() {
+  cancelBarrierPick();
+  const match = ownMatch();
+  if (match) renderActions(match);
+  bagButton.focus({preventScroll:true});
+}
+byId('barrier-cancel').onclick = dismissBarrierPick;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && barrierTurn && !dialog.open) {
+    event.preventDefault(); dismissBarrierPick();
+  }
+});
 bagButton.addEventListener('click', () => {
   if (!ownMatch()?.view.items?.length) return;
+  cancelBarrierPick();
   dialogKind = 'bag';
   bagKey = '';
   showDialog('我的背包');
@@ -743,11 +932,22 @@ chatInput.addEventListener('keydown', event => {
   if (!chatSubmit.disabled) byId('chat-compose').requestSubmit();
 });
 invite.addEventListener('change', updateSetup);
-bots.addEventListener('change', () => { botChoice = true; });
+bots.addEventListener('change', () => { botChoice = true; updateSetup(); });
+for (const field of [mapSelect, seasonMode, customRounds]) field.addEventListener('input', () => {
+  if (playing.hidden) showSetup(); else updateSetup();
+});
 byId('start-form').addEventListener('submit', e => {
   e.preventDefault();
   if (start.disabled) return;
-  void send({ op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } });
+  const settings = {mapId:mapSelect.value, roundLimit:selectedLimit()};
+  const match = ownMatch();
+  if (recoverSetup(match)) {
+    void send({op:'confirmSetup', id:match.id}, settings);
+    return;
+  }
+  const customize = settings.mapId !== 'harbor' || settings.roundLimit !== 18;
+  savePending(customize ? {...settings, previous:state.active?.id ?? null, at:Date.now()} : null);
+  void send({ op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } }, customize ? settings : null);
 });
 
 async function poll() {

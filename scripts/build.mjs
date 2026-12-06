@@ -13,9 +13,10 @@ const { name, version } = JSON.parse(await readFile(new URL('package.json', root
 const paths = [
   'index.ts', 'plugin.yaml', 'README.md', 'LICENSE', 'LICENSE-ADDITIONAL', 'NOTICE.md',
   'THIRD_PARTY_NOTICES.md', 'vendor/monopoly-forge/LICENSE', 'vendor/monopoly-forge/core.mjs',
-  'src/forge/rules.mjs', 'src/engine.mjs', 'src/board.mjs', 'src/purchase-target.mjs',
+  'src/forge/rules.mjs', 'src/engine.mjs', 'src/board.mjs', 'src/purchase-target.mjs', 'src/table-setup.mjs',
   'web/table.html', 'web/table.js', 'web/table.css', 'web/voice.js', 'web/board.js', 'web/board.css',
   'web/sound.js', 'web/pawns.js', 'web/pawns.css', 'web/harbour-atlas.webp',
+  'web/harbour-clear.webp', 'web/harbour-island.webp', 'web/atlas-layout.js', 'web/table-window.js',
 ];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const contents = new Map(await Promise.all(paths.map(async path => [path, await readFile(new URL(path, root))])));
