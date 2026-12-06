@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { newGame, view } from '../src/engine.mjs';
+import { act, newGame, view } from '../src/engine.mjs';
 import { api, gameId, table, withIsolatedHost } from './isolated-host.mjs';
 import { readModelTable, requestModelTable } from './model-table.mjs';
 
@@ -34,6 +34,8 @@ function observeBoard() {
       scroll:[port.scrollLeft, port.scrollTop],
       inView:pawn.x >= camera.left && pawn.x <= camera.right && pawn.y >= camera.top && pawn.y <= camera.bottom,
       footfall:map.querySelector('.wb-footfall')?.dataset.tile,
+      myCash:document.querySelector('#my-cash').textContent,
+      myShops:document.querySelector('#my-shops').textContent,
       owned:[...map.querySelectorAll('.wb-owned')].map(el => Number(el.dataset.tile)),
       cash:[...map.querySelectorAll('.wb-float-cash')].map(el => [Number(el.parentElement.dataset.seat), el.textContent]),
       visibleSeats:[...map.querySelectorAll('.wb-piece:not([hidden])')].map(el => Number(el.dataset.seat)),
@@ -171,7 +173,7 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       }
       assert.equal(stories.size, 16, '每家店有自己的介绍');
       assert.ok(walk.some(frame => frame.calls.some(([seat,mood]) => final.view.players[seat].role === 'bot' && mood === 'loss')));
-      assert.ok(walk.every(frame => frame.calls.every(([seat]) => final.view.players[seat].role === 'bot')));
+      assert.ok(walk.every(frame => frame.calls.every(([seat]) => final.view.players[seat].role !== 'human')));
       assert.ok((await page.evaluate(() => window.cries)).some(cry => cry.species === 'gull' && cry.mood === 'loss'));
       assert.equal((await json(api)).active.version, final.version);
       await page.reload();
@@ -180,6 +182,90 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
     } finally {
       await browser.close();
     }
+  }));
+
+test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍可查看两句拟声', {timeout:55000}, () =>
+  withIsolatedHost(async ({origin,json}) => {
+    const initial = newGame({inviteWhale:true,botCount:1},6);
+    initial.current = 1;
+    initial.players[1].cash = 2;
+    initial.shops[5] = {owner:2,level:1};
+    const next = act(initial,'roll');
+    assert.deepEqual(next.state.trail.at(-1).cashChanges,[{seat:1,delta:-2},{seat:2,delta:2}]);
+    const snapshot = await json(api);
+    const active = snapshot.active = {id:randomUUID(),gameId,roles:initial.players.map(p => p.role),
+      view:view(initial),version:1,events:[],finished:false};
+    const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext({viewport:{width:1150,height:700},locale:'zh-CN',reducedMotion:'reduce'});
+      assert.ok((await context.request.post(origin+'/api/login',{data:{}})).ok());
+      const page = await context.newPage();
+      await page.addInitScript(() => localStorage.setItem('whale-bay-shops.sound','off'));
+      await page.route(origin+api,route => route.fulfill({json:snapshot}));
+      const moves = [{view:view(next.state)}];
+      let archiveReads = 0;
+      await page.route(origin+api+'?id=*',route => {
+        archiveReads++;
+        return route.fulfill({json:{match:{...active,moves}}});
+      });
+      await page.goto(origin+table);
+      const map = page.locator('#game-board');
+      await map.locator('.wb-more').click();
+      await map.locator('.wb-full-label').click();
+      const dlg = page.locator('#desk-dialog.wb-floating');
+      await dlg.waitFor();
+      assert.equal(await page.locator('#sound-button').getAttribute('aria-pressed'),'false');
+      assert.equal(await page.locator('.wb-call-card').count(),0);
+      active.view = view(next.state);
+      active.version++;
+      active.events.push({kind:'action',seq:1,seat:1,round:1,text:next.events.join(' '),at:new Date().toISOString()});
+      const card = page.locator('.wb-call-card');
+      await card.waitFor({timeout:12000});
+      assert.deepEqual(await card.locator('.wb-call-line').evaluateAll(lines => lines.map(el => [el.dataset.seat,el.dataset.mood])),
+        [['1','alarm'],['2','gain']]);
+      assert.match(await card.innerText(),/鲸鲸[\s\S]*呜——呜！[\s\S]*阿帆[\s\S]*啾啾！/);
+      const a = await card.boundingBox();
+      assert.equal(await page.locator('#my-cash').innerText(),'320','鲸鲸出局时顶部仍显示玩家现金');
+      assert.equal(await page.locator('#my-location').innerText(),'我在鲸湾码头');
+      assert.ok(a.height <= 75,'两席反馈各占一行');
+      for (const overlay of [dlg,map.locator('.wb-camera-tools')]) {
+        const b = await overlay.boundingBox();
+        assert.ok(a.y+a.height<=b.y || a.y>=b.y+b.height || a.x+a.width<=b.x || a.x>=b.x+b.width,'字幕避开聊天浮窗和缩放工具');
+      }
+      assert.equal(await card.evaluate(el => getComputedStyle(el).pointerEvents),'none');
+      const saved = page.locator('#notes .wb-note-calls .wb-call-line');
+      await saved.first().waitFor();
+      if (process.env.WHALELIFE_CALL_PREVIEW) await page.screenshot({path:process.env.WHALELIFE_CALL_PREVIEW});
+      assert.equal(await saved.count(),2);
+      await dlg.locator('[data-filter=chat]').click();
+      assert.equal(await saved.count(),0,'动物拟声不占桌聊');
+      await dlg.locator('[data-filter=activity]').click();
+      assert.equal(await saved.count(),2);
+      await card.waitFor({state:'detached',timeout:7500});
+      await page.reload();
+      await saved.first().waitFor();
+      assert.equal(await saved.count(),2);
+      assert.equal(await page.locator('.wb-call-card').count(),0,'刷新从存档恢复记录，绝不重播气泡');
+      let older = next.state;
+      for (let i=0; i<18; i++) {
+        const options = view(older).actions;
+        const result = act(older,(options.find(a => a.id==='roll' || a.id==='pass') || options[0]).id);
+        older = result.state;
+        const receipt = {view:view(older)};
+        moves.push(receipt);
+        active.view = receipt.view;
+        active.events.push({kind:'action',seq:older.seq,round:older.round,seat:older.trail.at(-1).seat,text:result.events.join(' ')});
+        active.version++;
+      }
+      assert.ok(active.view.trail[0].seq > 1);
+      await page.reload();
+      await page.locator('#chat-tools').click();
+      const oldCalls = page.locator('#notes [data-action-seq="1"] .wb-call-line');
+      await oldCalls.first().waitFor();
+      assert.equal(await oldCalls.count(),2,'超过活动视图的 16 帧仍能恢复这笔租金的双方反应');
+      assert.equal(archiveReads,1);
+      assert.equal(await page.locator('.wb-call-card').count(),0);
+    } finally { await browser.close(); }
   }));
 
 test('现金耗尽后，实际走完最后一步再退场、归还店铺并保留原席位结算', {timeout:45000}, () =>
@@ -206,6 +292,9 @@ test('现金耗尽后，实际走完最后一步再退场、归还店铺并保�
       await page.goto(origin + table);
       const map = page.locator('#game-board .wb-map');
       await map.locator('[data-tile="9"][data-owner-seat="0"]').waitFor({state:'attached'});
+      const risk = page.locator('#my-standing');
+      assert.equal(await risk.innerText(),'付租可能出局');
+      assert.ok((await risk.getAttribute('title')).includes(view(state).board[1].name));
       await page.locator('#chat-tools').click();
       await page.locator('#info-seats-label').click();
       await json(api, {op:'action', id, version:1, action:'use-compass-1'});
@@ -213,11 +302,15 @@ test('现金耗尽后，实际走完最后一步再退场、归还店铺并保�
       const walk = await page.evaluate(() => window.walk);
       const departure = walk.find(frame => frame.phase === 'roll');
       const payment = walk.find(frame => frame.phase === 'event');
+      assert.equal(departure.myCash,'2');
+      assert.equal(departure.myShops,'2 家店');
       assert.deepEqual(departure.visibleSeats, [0,1]);
       assert.deepEqual(departure.owned, [1,9,10]);
       assert.deepEqual(departure.info, {turn:'你的回合',funds:'2 贝币 · 2 铺',location:view(state).board[0].name,
         rosterCash:'2',bagHidden:false});
       const landed = walk.find(frame => frame.phase === 'land');
+      assert.equal(landed.myCash,'0');
+      assert.equal(landed.myShops,'0 家店');
       assert.deepEqual(landed.visibleSeats, [1]);
       assert.deepEqual(landed.owned, [1]);
       assert.deepEqual(landed.info, {turn:'你的回合',funds:'0 贝币 · 0 铺',location:'已出局',
@@ -226,6 +319,7 @@ test('现金耗尽后，实际走完最后一步再退场、归还店铺并保�
       assert.deepEqual(payment.owned, [1]);
       assert.ok(payment.calls.some(([seat,mood]) => seat === 1 && mood === 'gain'));
       assert.equal(await page.locator('#info-turn').textContent(), '已结算');
+      assert.equal(await page.locator('#my-standing').innerText(),'已出局');
       assert.ok(await page.locator('#chat-input').isEnabled());
       assert.ok(await page.locator('#bag-open').isHidden());
       await page.locator('#close-dialog').click();

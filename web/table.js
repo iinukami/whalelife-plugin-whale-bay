@@ -2,9 +2,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { focusBoardTile, playbackFrame, renderBoard, renderPlayers, renderRanking, setBarrierTargets } from './board.js';
+import { barrierIcon, focusBoardTile, playbackFrame, renderBoard, renderPlayers, renderRanking, selectBarrierPreview, setBarrierTargets } from './board.js';
 import { attachTableWindow } from './table-window.js';
 import { attachSound } from './sound.js';
+import { appendNoteCalls, attachCallPopups, createCallHistory } from './feedback.js';
 import { attachVoice } from './voice.js';
 import { mountPawnPicker, pawnIcon } from './pawns.js';
 
@@ -104,6 +105,8 @@ function textIfChanged(node, value) {
 }
 
 const ownMatch = () => state?.active?.gameId === gameId ? state.active : null;
+const clearCallPopups = attachCallPopups(gameBoard, dialog, ownMatch);
+let callHistory = createCallHistory(), archiveRequested = false;
 const gameInfo = () => state?.games.find(game => game.id === gameId);
 const fullySettled = match => match.finished && (match.contextMode === 'off' || match.keepReflection === false ||
   ['stopped', 'saved'].includes(match.reflectionStatus));
@@ -325,6 +328,7 @@ function drawMap(match, isPreview) {
 
 function showSetup() {
   cancelBarrierPick();
+  byId('my-desk').hidden = true;
   rollPrompt.hidden = true;
   bagButton.hidden = true;
   playing.hidden = true;
@@ -371,6 +375,8 @@ function pickBarrier(match, choices) {
   rollPrompt.hidden = true;
   byId('barrier-pick').hidden = false;
   setBarrierTargets(gameBoard, ids, placeSelectedBarrier);
+  selectBarrierPreview(gameBoard, Number(select.value));
+  select.onchange = () => selectBarrierPreview(gameBoard, Number(select.value));
   select.focus({preventScroll:true});
 }
 
@@ -418,6 +424,7 @@ function renderBag() {
     const row = element('section', null, 'bag-item');
     row.dataset.item = barrier.id;
     const heading = element('h3', barrier.name);
+    heading.prepend(barrierIcon());
     heading.append(element('small', '持有 ' + (me.inventory?.barrier ?? 0)));
     const choices = view.actions.filter(choice => choice.id.startsWith('place-barrier-'));
     const use = button('选位置放路障', 'primary', () => pickBarrier(match, choices));
@@ -500,7 +507,40 @@ function renderActions(match) {
   }
 }
 
+function updateMyDesk(match) {
+  const {view} = match;
+  const seat = view.players.findIndex(player => player.role === 'human');
+  const desk = byId('my-desk');
+  desk.hidden = seat < 0;
+  if (desk.hidden) return;
+  const frame = playbackFrame(gameBoard, match.id);
+  const me = frame?.players[seat] ?? view.players[seat];
+  textIfChanged(byId('my-round'), roundLabel(view, frame?.round ?? view.round));
+  textIfChanged(byId('my-cash'), String(me.cash));
+  textIfChanged(byId('my-shops'), me.shopCount + ' 家店');
+  const place = view.board[me.position]?.name;
+  textIfChanged(byId('my-location'), place && !me.eliminated ? '我在' + place : '');
+  const done = !frame && match.finished;
+  let label = me.eliminated ? (done ? '已出局' : '已出局 · 观战') : done ? '已结算' : '';
+  let explanation = '';
+  if (!label && !frame) {
+    const credit = me.rentCredit ?? 0;
+    const danger = view.board.find(tile => tile.owner != null && tile.owner !== seat &&
+      (tile.chainRent ?? tile.rent) - credit >= me.cash);
+    if (danger) {
+      label = '付租可能出局';
+      explanation = '按当前现金和抵扣券，落在' + danger.name + '付租会出局。';
+    }
+  }
+  const badge = byId('my-standing');
+  badge.hidden = !label;
+  textIfChanged(badge, label);
+  badge.title = explanation;
+  desk.toggleAttribute('data-warning', Boolean(explanation || me.eliminated));
+}
+
 function presentTurn(match) {
+  updateMyDesk(match);
   if (movingMatchId === match.id) {
     const actor = match.view.players[motionStep?.seat];
     textIfChanged(byId('turn-label'), actor ? actor.name + '的行动' : '正在走棋');
@@ -535,6 +575,8 @@ function presentTurn(match) {
 }
 
 function renderGame(match) {
+  // The turn panel can change the chat viewport during the same poll.
+  if (processedEvents) rememberNotePosition();
   setup.hidden = true;
   playing.hidden = false;
   drawMap(match, false);
@@ -572,6 +614,9 @@ gameBoard.addEventListener('whale-bay:step', event => {
 function render() {
   const match = ownMatch();
   if (match?.id !== lastMatchId) {
+    clearCallPopups();
+    callHistory = createCallHistory();
+    archiveRequested = false;
     setVoiceTable(null);
     if (dialog.open) dialog.close();
     lastMatchId = match?.id;
@@ -707,6 +752,7 @@ function openInformation() {
   byId('table-context').hidden = false;
   notice(byId('notice').textContent);
   updateInformation(match);
+  void restoreOlderCalls(match);
   notes.scrollTop = followNotes ? notes.scrollHeight : lastReadTop;
 }
 
@@ -756,7 +802,7 @@ function showNotes(filter) {
   updateNotes(match);
 }
 
-function noteRow(match, event) {
+function noteRow(match, event, seq) {
   const chat = event.kind === 'chat';
   const row = element('li', null, chat ? 'note-chat' : 'note-activity');
   row.dataset.kind = event.kind;
@@ -774,7 +820,32 @@ function noteRow(match, event) {
     row.append(author);
   } else row.append(round);
   row.append(element('span', event.text, 'note-text'));
+  if (event.kind === 'action') {
+    row.dataset.actionSeq = seq;
+    appendNoteCalls(row,match,callHistory.bySeq.get(seq));
+  }
   return row;
+}
+
+// The live view carries a rolling trail. Opening the full history after a reload
+// can also read earlier, already saved moves. No move, sound or model call is replayed.
+async function restoreOlderCalls(match) {
+  const archive = callHistory;
+  if (archiveRequested || !match.view.seq || archive.bySeq.size >= match.view.seq) return;
+  archiveRequested = true;
+  try {
+    const {match:saved} = await json(api+'?id='+encodeURIComponent(match.id));
+    if (archive !== callHistory || saved?.id !== match.id) return;
+    for (const {view} of saved.moves || []) {
+      const frame = view?.trail?.at(-1);
+      if (frame && !archive.bySeq.has(frame.seq)) archive.remember(match,view,[frame]);
+    }
+    for (const row of notes.querySelectorAll('[data-action-seq]')) {
+      appendNoteCalls(row,match,archive.bySeq.get(Number(row.dataset.actionSeq)));
+    }
+    if (followNotes) notes.scrollTop = notes.scrollHeight;
+  } catch { /* The recent live trail is still available. Retry on the next opening. */ }
+  finally { if (archive === callHistory) archiveRequested = false; }
 }
 
 function canChat(match) {
@@ -786,10 +857,11 @@ function updateChatSubmit() {
 }
 
 function rememberNotePosition() {
-  // A resize can also fire scroll before ResizeObserver runs. Use the last known size
-  // so that a narrower or shorter reading area does not look like a manual scroll.
-  if (notes.clientWidth === notesWidth && notes.clientHeight === notesHeight) {
-    if (!notesHeight) return;
+  if (!notes.clientHeight) return;
+  // A textarea resize can arrive in the same frame as scrolling up to read.
+  // Preserve that move even before the observer has seen the new viewport.
+  const scrolledToStart = lastReadTop > 2 && notes.scrollTop <= 2 && notes.scrollHeight > notes.clientHeight + 2;
+  if (scrolledToStart || (notesHeight && notes.clientWidth === notesWidth && notes.clientHeight === notesHeight)) {
     lastReadTop = notes.scrollTop;
     followNotes = notes.scrollHeight - notes.scrollTop - notes.clientHeight <= 2;
   }
@@ -797,6 +869,7 @@ function rememberNotePosition() {
 
 notes.addEventListener('scroll', rememberNotePosition, { passive:true });
 new ResizeObserver(() => {
+  rememberNotePosition();
   notesWidth = notes.clientWidth;
   notesHeight = notes.clientHeight;
   if (followNotes) notes.scrollTop = notes.scrollHeight;
@@ -807,6 +880,7 @@ function updateNotes(match) {
   chatInput.placeholder = chatInput.disabled ? '这桌已结算，可回看消息' : '和同桌聊两句…';
   updateChatSubmit();
   if (processedEvents === match.events.length && notes.childElementCount) return;
+  callHistory.remember(match,match.view);
   // Events are append-only. Append new rows so reading earlier messages never loses its place.
   if (processedEvents) rememberNotePosition();
   const rows = document.createDocumentFragment();
@@ -817,7 +891,7 @@ function updateNotes(match) {
     const event = match.events[i];
     const category = event.kind === 'chat' ? 'chat' : 'activity';
     if (noteFilter === 'all' || noteFilter === category) {
-      const row = noteRow(match, event);
+      const row = noteRow(match, event, seq);
       if (event.kind === 'action' && seq > revealedAction) {
         row.hidden = true;
         pendingNotes.set(seq, row);

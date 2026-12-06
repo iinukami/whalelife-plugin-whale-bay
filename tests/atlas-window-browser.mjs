@@ -81,6 +81,8 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await dlg.locator('#chat-input').waitFor();
     assert.equal(await dlg.evaluate(el => el.matches(':modal')),false);
     const rect = await dlg.boundingBox();
+    const hud = await page.locator('#my-desk').boundingBox();
+    assert.ok(hud && hud.y < 80 && hud.y + hud.height < rect.y, '全屏桌况在信息窗上方');
     const head = await dlg.locator('.dialog-head').boundingBox();
     await page.mouse.move(head.x+55,head.y+15);
     await page.mouse.down();
@@ -102,8 +104,25 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await map.locator('.wb-full-label').click();
     await page.waitForFunction(() => !document.fullscreenElement);
     await page.locator('#bag-open').click();
+    const barrierArt = await page.locator('.bag-item[data-item="barrier"] canvas').evaluate(canvas => {
+      const ctx = canvas.getContext('2d');
+      const pixels = ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let painted = 0;
+      for (let i=3; i<pixels.length; i+=4) if (pixels[i]>200) painted++;
+      return {image:canvas.toDataURL(), coverage:painted/(pixels.length/4)};
+    });
+    assert.ok(barrierArt.coverage>.25 && barrierArt.coverage<.8,'路障棋具有可见的独立轮廓');
     await page.getByRole('button',{name:'选位置放路障'}).click();
     assert.equal(await map.locator('.wb-barrier-target').count(),7);
+    const preview = map.locator('.wb-barrier-preview');
+    assert.equal(await preview.evaluate(c=>c.parentElement.dataset.tile),'0');
+    await page.locator('#barrier-tile').selectOption('1');
+    assert.equal(await preview.evaluate(c=>c.parentElement.dataset.tile),'1');
+    assert.equal(await preview.evaluate(c=>c.toDataURL()),barrierArt.image);
+    await map.locator('.wb-tile[data-tile="2"]').focus();
+    assert.equal(await preview.evaluate(c=>c.parentElement.dataset.tile),'2');
+    await page.locator('#barrier-tile').focus();
+    assert.equal(await preview.evaluate(c=>c.parentElement.dataset.tile),'1');
     // Capture world-relative door position on every display frame during an actual step;
     // the camera and pawns can move while the building remains pinned to the painting.
     await page.evaluate(() => {
@@ -129,10 +148,15 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     });
     assert.ok(hit.reachable,JSON.stringify(hit));
     await target.click();
-    await map.locator('.wb-barrier').waitFor();
+    const placed = map.locator('.wb-barrier');
+    await placed.waitFor();
+    assert.equal(await placed.evaluate(c=>c.toDataURL()),barrierArt.image);
+    assert.match(await map.locator('.wb-tile[data-tile="1"]').getAttribute('aria-label'),/放置的路障/);
+    assert.equal(await preview.count(),0);
     await page.locator('#actions [data-action="upgrade"]').waitFor();
     assert.equal(state.players[0].position,1);
     assert.equal(await map.locator('.wb-barrier').count(),0);
+    assert.doesNotMatch(await map.locator('.wb-tile[data-tile="1"]').getAttribute('aria-label'),/放置的路障/);
     const points = await page.evaluate(() => { window.atlasStop=true; return window.atlasPoints; });
     assert.ok(points.length>5);
     const spread = i => Math.max(...points.map(p=>p[i]))-Math.min(...points.map(p=>p[i]));

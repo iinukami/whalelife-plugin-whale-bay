@@ -43,9 +43,12 @@ export function attachTableWindow(dialog, locate) {
     pocketTab.textContent = pocket ? '回到桌聊' : '查资料';
   }
   function constrain(rect) {
+    const topEdge = document.body.classList.contains('wb-map-fullscreen')
+      ? Math.ceil(document.querySelector('.titlebar').getBoundingClientRect().bottom) + 2 : 2;
+    const availableHeight = Math.max(1,innerHeight-topEdge-2);
     const width = clamp(rect.width,Math.min(335,innerWidth),innerWidth-4);
-    const height = clamp(rect.height,Math.min(240,innerHeight),innerHeight-4);
-    return {width,height,left:clamp(rect.left,2,innerWidth-width-2),top:clamp(rect.top,2,innerHeight-height-2)};
+    const height = clamp(rect.height,Math.min(240,availableHeight),availableHeight);
+    return {width,height,left:clamp(rect.left,2,innerWidth-width-2),top:clamp(rect.top,topEdge,innerHeight-height-2)};
   }
   function position(rect) {
     bounds = constrain(rect);

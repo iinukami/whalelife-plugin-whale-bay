@@ -28,6 +28,7 @@ async function withGamePage(check) {
 test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {timeout:100000}, () =>
   withGamePage(async (page, match) => {
     await page.locator('#level-map').selectOption('harbor');
+    assert.ok(await page.locator('#my-desk').isHidden());
     await page.locator('#season-mode').selectOption('custom');
     await page.locator('#custom-rounds').fill('4');
     await page.locator('#bot-count').selectOption('0');
@@ -36,6 +37,8 @@ test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {t
     const started = await match();
     assert.equal(started.view.mapId, 'harbor');
     assert.equal(started.view.rounds, 4);
+    assert.equal(await page.locator('#my-round').innerText(), '第 1 / 4 轮');
+    assert.equal(await page.locator('#my-cash').innerText(), String(started.view.players[0].cash));
     await page.locator('#bag-open').click();
     const compass = page.locator('.bag-item[data-item="compass"]');
     await compass.locator('select').selectOption('use-compass-6');
@@ -50,6 +53,7 @@ test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {t
     const stocked = await match();
     assert.equal(stocked.view.players[0].cash, atMarket.view.players[0].cash - 48);
     assert.equal(stocked.view.players[0].inventory.barrier,1);
+    assert.equal(await page.locator('#my-cash').innerText(),String(stocked.view.players[0].cash));
     await page.reload();
     await page.locator('#bag-open').click();
     await page.locator('.bag-item[data-item="barrier"] button').click();
@@ -74,6 +78,7 @@ test('环岛商路从开局预览进入生存赛，刷新后保留地图与赛�
     const first = await match();
     assert.equal(first.view.mapId,'island');
     assert.equal(first.view.rounds,null);
+    assert.equal(await page.locator('#my-round').innerText(), '第 1 轮 · 无限生存');
     assert.deepEqual(first.view.routes.map(r=>[r.from,r.to,r.fare]),[[3,12,10],[20,7,16]]);
     await page.reload();
     await page.locator('#roll-dice').waitFor();

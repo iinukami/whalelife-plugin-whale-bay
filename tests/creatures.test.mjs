@@ -66,3 +66,30 @@ test('动物叫声通过本地游戏音效开关，页面隐藏时保持安静',
   call('octopus', -68);
   assert.equal(tones.length, resumed + 2);
 });
+
+test('回看按经过码头和落地分两笔计算，净额为零也能还原，浮条避开资料窗', async t => {
+  globalThis.window = new EventTarget();
+  t.after(() => { delete globalThis.window; });
+  const { createCallHistory, placeCallCard } = await import('../web/feedback.js');
+  const match = {id:'call-test',view:{players:[
+    {name:'你',role:'human',cash:290},{name:'鲸鲸',role:'whale',cash:0},{name:'阿帆',role:'bot',cash:50},
+  ]}};
+  const frames = [
+    {seq:1,cashSteps:[{seat:1,step:1,delta:30}],cashChanges:[{seat:2,delta:30}],event:{kind:'rent'}},
+    {seq:2,cashChanges:[{seat:0,delta:-30},{seat:2,delta:20}],event:{kind:'rent'}},
+  ];
+  const history = createCallHistory();
+  history.remember(match,match.view,frames);
+  const calls = history.bySeq.get(1);
+  assert.deepEqual(calls.map(c => [c.seat,c.delta,c.mood]),[[1,30,'gain'],[2,30,'gain'],[1,-30,'alarm']]);
+  assert.deepEqual(history.bySeq.get(2).map(c => c.seat),[2]);
+  history.remember(match,match.view,frames);
+  assert.equal(history.bySeq.get(1),calls,'重复轮询不重建历史项');
+  const area = {left:10,top:110,right:1100,bottom:670};
+  const small = {left:630,right:1090,top:120,bottom:545};
+  assert.deepEqual(placeCallCard(area,204,85,small),{left:886,top:575});
+  assert.deepEqual(placeCallCard(area,204,145,small),{left:416,top:515});
+  assert.deepEqual(placeCallCard(area,204,110,{...small,top:360,bottom:665}),{left:886,top:240});
+  const tools = {left:740,right:1090,top:626,bottom:660};
+  assert.deepEqual(placeCallCard(area,250,63,{...small,bottom:538},tools),{left:840,top:553},'字幕可排在聊天窗与缩放工具之间');
+});

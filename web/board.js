@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { pawnForSeat, pawnIcon } from './pawns.js';
-import { creatureReaction } from './sound.js';
+import { landingCash, seatCall } from './feedback.js';
 import { atlasLayout } from './atlas-layout.js';
 
 const roles = { human: '玩家', whale: '鲸鲸', bot: '机器人' };
@@ -420,18 +420,106 @@ export function focusBoardTile(board, tile) {
   if (scene?.buttons[tile]) inspectTile(scene, tile);
 }
 
+// One miniature for the inventory, placement preview and the piece on the road.
+export function barrierIcon() {
+  const canvas = element('canvas','wb-barrier-icon');
+  canvas.width = 144;
+  canvas.height = 108;
+  canvas.setAttribute('aria-hidden','true');
+  const ctx = canvas.getContext('2d');
+  ctx.scale(2.25,2.25);
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#45372e';
+  function shape(path, fill) {
+    const outline = new Path2D(path);
+    ctx.fillStyle = fill;
+    ctx.fill(outline);
+    ctx.stroke(outline);
+  }
+  function lamp(x, y, radius, fill) {
+    ctx.beginPath();
+    ctx.arc(x,y,radius,0,Math.PI*2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+  ctx.fillStyle = '#3e392f40';
+  ctx.beginPath();
+  ctx.ellipse(32,42,28,3.4,0,0,Math.PI*2);
+  ctx.fill();
+  // Splayed trestles and a lower wooden brace give the striped plank depth.
+  for (const x of [13,46]) {
+    ctx.save();
+    ctx.translate(x,0);
+    shape('M0 19 L4 19 L10 39 L5 40 Z','#957b57');
+    shape('M-1 19 L4 19 L0 42 L-6 43 Z','#d5ad71');
+    ctx.restore();
+  }
+  shape('M11 31 L52 29 L52 33 L10 35 Z','#cda777');
+  const plank = new Path2D('M4 16 L59 13 L60 25 L5 28 Z');
+  ctx.fillStyle = '#fff5d9';
+  ctx.fill(plank);
+  ctx.save();
+  ctx.clip(plank);
+  ctx.fillStyle = '#ba4933';
+  for (const x of [-12,5,22,39,56]) {
+    ctx.beginPath();
+    ctx.moveTo(x,29);
+    ctx.lineTo(x+9,29);
+    ctx.lineTo(x+20,12);
+    ctx.lineTo(x+11,12);
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.stroke(plank);
+  lamp(8,21.5,1.2,'#6b513d');
+  lamp(55,19,1.2,'#6b513d');
+  shape('M11 15 L12 11 L19 11 L20 15 Z','#805c36');
+  lamp(15.5,8.7,5.1,'#60452f');
+  lamp(15.5,8.4,3.7,'#efac36');
+  lamp(14.4,7.2,1.4,'#fff2b5');
+  return canvas;
+}
+
+function labelBarrierTile(node) {
+  const owner = node.querySelector('.wb-barrier')?.title;
+  const target = node.classList.contains('wb-barrier-target') ? '在此放路障 · ' : '';
+  node.setAttribute('aria-label',target + node.title + (owner ? ' · ' + owner : ''));
+}
+
 function paintBarrier(scene, tile, seat) {
   const node = scene.buttons[tile];
   if (!node) return;
   const existing = node.querySelector('.wb-barrier');
   if (seat == null) {
-    existing?.remove();
+    if (existing) {
+      existing.remove();
+      labelBarrierTile(node);
+    }
     return;
   }
-  const sign = existing || element('span','wb-barrier','路障');
+  const sign = existing || barrierIcon();
+  sign.classList.add('wb-barrier');
   sign.title = (scene.view.players[seat]?.name || '店主') + '放置的路障';
   sign.dataset.seat = seat;
   if (!existing) node.append(sign);
+  labelBarrierTile(node);
+}
+
+function showBarrierPreview(scene, tile) {
+  if (!scene.barrierTargets?.has(tile)) return;
+  const piece = scene.barrierPreview || barrierIcon();
+  piece.classList.add('wb-barrier-preview');
+  scene.barrierPreview = piece;
+  if (piece.parentElement !== scene.buttons[tile]) scene.buttons[tile].append(piece);
+}
+
+export function selectBarrierPreview(board, tile) {
+  const scene = scenes.get(board);
+  if (scene?.barrierTargets?.has(tile)) {
+    scene.barrierSelectedTile = tile;
+    showBarrierPreview(scene,tile);
+  }
 }
 
 export function setBarrierTargets(board, ids, onSelect = null) {
@@ -445,7 +533,7 @@ export function setBarrierTargets(board, ids, onSelect = null) {
   scene.buttons.forEach((node, i) => {
     const allowed = scene.barrierTargets.has(i);
     node.classList.toggle('wb-barrier-target', allowed);
-    node.setAttribute('aria-label', (allowed ? '在此放路障 · ' : '') + node.title);
+    labelBarrierTile(node);
     node.disabled = picking && !allowed;
   });
   if (picking && !wasPicking) {
@@ -453,6 +541,9 @@ export function setBarrierTargets(board, ids, onSelect = null) {
     cameraMode(scene,'overview');
     scene.port.scrollTo(0,0);
   } else if (wasPicking && !picking) {
+    scene.barrierPreview?.remove();
+    scene.barrierPreview = null;
+    scene.barrierSelectedTile = null;
     cameraMode(scene,scene.previousCamera);
     centerAt(scene,actorPoint(scene));
   }
@@ -619,6 +710,10 @@ function newScene(board, details, match, preview) {
     button.setAttribute('aria-pressed', 'false');
     stage.append(button);
     scene.buttons.push(button);
+    button.addEventListener('pointerenter', () => showBarrierPreview(scene,i));
+    button.addEventListener('focus', () => showBarrierPreview(scene,i));
+    button.addEventListener('pointerleave', () => showBarrierPreview(scene,scene.barrierSelectedTile));
+    button.addEventListener('blur', () => showBarrierPreview(scene,scene.barrierSelectedTile));
     button.addEventListener('click', () => {
       if (!scene.barrierTargets?.size) inspectTile(scene, i);
       else if (scene.barrierTargets.has(i)) scene.onBarrierSelect?.(i);
@@ -716,7 +811,7 @@ function paintTile(scene, tile) {
   const sign = btn.querySelector('.wb-owner');
   const mine = tile.owner != null && view.players[tile.owner]?.role === 'human';
   btn.title = tile.name + ' · 第 ' + tile.id + ' 格 · ' + placeDescription(tile, view.players, view);
-  btn.setAttribute('aria-label', btn.title);
+  labelBarrierTile(btn);
   btn.classList.toggle('wb-owned', tile.owner != null);
   btn.classList.toggle('wb-mine', mine);
   sign.hidden = tile.owner == null;
@@ -1066,7 +1161,7 @@ function syncEliminations(scene) {
 
 function flashBalances(scene, changes, eventKind) {
   if (!changes?.length) return false;
-  const receipt = [];
+  const receipt = [], calls = [];
   let leadReaction;
   for (const {seat, delta} of changes) {
     const token = scene.tokens[seat];
@@ -1082,22 +1177,24 @@ function flashBalances(scene, changes, eventKind) {
     const amount = element('span', '', scene.view.players[seat].name + ' ' + signed);
     amount.dataset.flow = flow;
     amount.dataset.seat = seat;
-    if (scene.view.players[seat].role === 'bot') {
-      const piece = pawnForSeat(scene.match, seat);
-      const reaction = creatureReaction(piece.id, delta, scene.balances[seat], eventKind);
-      if (reaction) {
-        const call = element('i', 'wb-creature-call', reaction.call);
-        call.dataset.mood = reaction.mood;
-        call.title = piece.name + (reaction.mood === 'gain' ? '得意地叫了两声' : reaction.mood === 'alarm' ? '大吃一惊' : '闷闷地叫了一声');
-        amount.append(call);
-        // Both seats emote on a transfer. Only the more salient call takes the sound channel.
-        if (!leadReaction || reaction.mood === 'alarm' || leadReaction.mood === 'gain') leadReaction = reaction;
-      }
+    const reaction = seatCall(scene.match,seat,delta,scene.balances[seat],eventKind);
+    if (reaction) {
+      const call = element('i', 'wb-creature-call', reaction.call);
+      call.dataset.mood = reaction.mood;
+      call.title = reaction.name + (reaction.mood === 'gain' ? '得意地叫了两声' : reaction.mood === 'alarm' ? '大吃一惊' : '闷闷地叫了一声');
+      amount.append(call);
+      calls.push(reaction);
+      // Both seats emote on a transfer. Only the more salient call takes the sound channel.
+      if (!leadReaction || reaction.mood === 'alarm' || leadReaction.mood === 'gain') leadReaction = reaction;
     }
     receipt.push(amount);
   }
   if (!receipt.length) return false;
-  if (leadReaction) cue(scene, 'creature', leadReaction);
+  if (leadReaction) {
+    cue(scene, 'creature', leadReaction);
+    if (scene.live && attached(scene) && !document.hidden)
+      scene.section.dispatchEvent(new CustomEvent('whale-bay:calls',{bubbles:true,detail:{matchId:scene.matchId,calls}}));
+  }
   paintBalances(scene);
   scene.receipt.replaceChildren(...receipt);
   scene.receipt.hidden = false;
@@ -1113,12 +1210,10 @@ async function travel(scene, entry, epoch) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fast = scene.queue.length > 3;
   const total = move?.path?.length ?? 0;
-  const cashLeft = new Map((entry.cashChanges || []).map(({seat,delta}) => [seat,delta]));
   let settled = false;
   let creatureSpoke = false;
   function payAtStep(step) {
     const changes = (entry.cashSteps || []).filter(change => change.step === step);
-    for (const {seat,delta} of changes) cashLeft.set(seat,(cashLeft.get(seat) || 0) - delta);
     flashBalances(scene, changes);
     return changes.map(({delta}) => ' · ' + (delta > 0 ? '收入 ' : '支付 ') + Math.abs(delta) + ' 贝币').join('');
   }
@@ -1126,8 +1221,7 @@ async function travel(scene, entry, epoch) {
     if (settled) return;
     settled = true;
     if (entry.barrierHit) paintBarrier(scene, entry.barrierHit.tile, null);
-    const changes = Array.from(cashLeft, ([seat,delta]) => ({seat,delta})).filter(change => change.delta);
-    creatureSpoke = flashBalances(scene, changes, entry.event?.kind);
+    creatureSpoke = flashBalances(scene, landingCash(entry), entry.event?.kind);
     revealPlots(scene, entry);
     if (entry.eliminatedSeats?.length) {
       for (const seat of entry.eliminatedSeats) scene.eliminated.add(seat);

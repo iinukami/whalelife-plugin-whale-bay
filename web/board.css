@@ -196,9 +196,14 @@
   background:#fbf8ebf5; border-radius:7px; box-shadow:0 1px 4px #283b2d36 }
 .wb-map-styles button { border:0; background:transparent; color:#46574c; border-radius:4px; padding:5px 10px; font:650 13px/1.25 "Microsoft YaHei",sans-serif }
 .wb-map-styles button[aria-pressed="true"] { color:#fffbea; background:#244c42 }
-.wb-barrier { position:absolute; top:48%; left:50%; z-index:5; transform:translate(-50%,-105%); border:2px solid #563d26;
-  padding:3px 5px 5px; border-radius:3px; background:repeating-linear-gradient(135deg,#fffae7 0 6px,#d79236 6px 12px) bottom/100% 4px no-repeat,#ffedbc;
-  color:#3d2f21; font:bold 11px/1 "Microsoft YaHei",sans-serif; white-space:nowrap; pointer-events:none }
+.bag-item .wb-barrier-icon { width:42px; height:auto; flex:none }
+.wb-barrier,.wb-barrier-preview {
+  position:absolute; left:50%; bottom:55%; z-index:6;
+  width:clamp(34px,3.9cqw,66px); height:auto; transform:translateX(-14%); pointer-events:none;
+  filter:drop-shadow(1px 0 0 #fff8df) drop-shadow(-1px -1px 0 #fff8df) drop-shadow(0 2px 1px #49382d);
+}
+.wb-barrier-preview { opacity:.76 }
+.wb-tile:has(.wb-barrier-preview) .wb-disc { outline:2px dashed #fff9dc; outline-offset:4px }
 .wb-barrier-target .wb-disc { box-shadow:0 0 0 3px #ffdf74,0 0 0 6px #724720; background:#475a37 }
 .wb-pick-barrier .wb-tile:disabled { opacity:.55; pointer-events:none }
 .wb-locate { position:absolute; z-index:43; top:1.8%; right:1.4%; max-width:38%; min-height:28px; padding:2px 5px;

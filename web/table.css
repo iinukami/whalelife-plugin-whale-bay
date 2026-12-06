@@ -42,6 +42,22 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .utilities,.window-tools,.size-buttons { display: flex; align-items: center; gap: 5px }
 .utilities { margin-left: 8px; border-left: 1px solid #547369; padding-left: 12px }
 .window-tools { margin-left: auto; flex: none }
+.my-desk {
+  margin-inline:auto; display:flex; align-items:baseline; gap:12px; white-space:nowrap;
+  font-size:13px; font-variant-numeric:tabular-nums; color:#fcf7e7;
+}
+.my-desk #my-round { border-right:1px solid #77948a; padding-right:12px; color:#f2d59a }
+.my-wallet { display:inline-flex; align-items:baseline; gap:4px }
+#my-cash { font-size:20px; line-height:1; color:#fff }
+#my-shops,#my-location { color:#d5e7db }
+#my-standing { color:#ffdaab; border-bottom:1px dotted currentColor }
+.my-desk[data-warning] #my-cash { color:#ffce94 }
+.my-desk:not([hidden]) + .window-tools { margin-left:0 }
+@media (max-width:1160px) {
+  .titlebar:has(.my-desk:not([hidden])) { flex-wrap:wrap; row-gap:5px }
+  .my-desk { order:1; flex-basis:100%; justify-content:center; border-top:1px solid #496a5e; padding-top:5px }
+  .my-desk:not([hidden]) + .window-tools { margin-left:auto }
+}
 .utilities button,.chrome-button { background: transparent; color: #f1ead8; border: 1px solid transparent; border-radius: 5px; font-size: 13px; padding: 5px 8px; min-height: 33px; white-space: nowrap }
 .utilities button:hover,.chrome-button:hover,.home-link:hover { background: #345c50 }
 .chrome-button { display: inline-flex; gap: 6px; align-items: center; justify-content: center }
@@ -208,7 +224,7 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .note-chat[data-seat="0"] { align-items: flex-end }
 .note-author { display: flex; align-items: baseline; gap: 7px }
 .note-author .harbour-pawn { width:20px; height:20px; align-self:center }
-.note-activity { display:flex; align-items:baseline; gap:7px }
+.note-activity { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:baseline; gap:2px 7px }
 .note-activity small { flex:none }
 .note-plan { display:block; color:#376450; font-weight:600 }
 .note-activity .note-text { min-width:0; margin:0 }
@@ -217,6 +233,30 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .note-text { display: block; margin: 1px 0 0; white-space: pre-wrap }
 .note-chat .note-text { max-width: 95%; padding: 5px 9px; border-radius: 2px 8px 8px; color: #263e35; background: #f1efe2 }
 .note-chat[data-seat="0"] .note-text { border-radius: 8px 2px 8px 8px; background: #e0ecdf }
+.wb-note-calls { grid-column:2; display:flex; flex-wrap:wrap; gap:3px 12px }
+.wb-call-line { display:inline-flex; align-items:center; gap:5px; color:#435852; line-height:1.4 }
+.wb-call-line .harbour-pawn { width:19px; height:19px; flex:none }
+.wb-call-line b { font-size:12px; font-weight:600 }
+.wb-call-line em { font-size:13px; font-style:normal; color:#305c4c }
+.wb-call-line[data-mood=loss] em { color:#805636 }
+.wb-call-line[data-mood=alarm] em { color:#993f2c }
+.wb-call-rail { position:fixed; z-index:12; width:250px; pointer-events:none; display:grid; gap:5px }
+.wb-call-card { padding:5px 9px; border:1px solid #aea98c; border-radius:11px 11px 3px 11px;
+  background:#fffbedf7; box-shadow:0 3px 11px #24392f33; animation:wb-call-fade 4.4s both }
+.wb-call-card .wb-call-line { display:grid; grid-template-columns:24px auto 1fr auto; gap:5px }
+.wb-call-card .wb-call-line + .wb-call-line { margin-top:3px; padding-top:3px; border-top:1px solid #ddd9c7 }
+.wb-call-card .harbour-pawn { height:22px; width:22px }
+.wb-call-card em { font-size:15px; font-weight:700; white-space:nowrap }
+.wb-call-card small { color:#52655a; font-size:11px; font-variant-numeric:tabular-nums }
+@keyframes wb-call-fade {
+  0% {opacity:0;transform:translateX(9px)}
+  9%,73% {opacity:1;transform:none}
+  100% {opacity:0;transform:none}
+}
+@media (prefers-reduced-motion:reduce) {
+  .wb-call-card {animation-name:wb-call-fade-still}
+  @keyframes wb-call-fade-still {0%,75%{opacity:1} 100%{opacity:0}}
+}
 .notes-empty { color: var(--muted) }
 .notes:has(.notes-empty) { display: grid; align-content: center; text-align: center }
 .chat-form { flex: none; display: flex; align-items: flex-end; gap: 6px; padding: 6px; background: #fffdf6; border: 1px solid #cccdba; border-top: 0; border-radius: 0 0 7px 7px }

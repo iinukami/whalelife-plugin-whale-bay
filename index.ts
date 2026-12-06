@@ -15,6 +15,7 @@ const assets = [
   ['voice.js', 'text/javascript; charset=utf-8'],
   ['table.css', 'text/css; charset=utf-8'],
   ['sound.js', 'text/javascript; charset=utf-8'],
+  ['feedback.js', 'text/javascript; charset=utf-8'],
   ['pawns.js', 'text/javascript; charset=utf-8'],
   ['pawns.css', 'text/css; charset=utf-8'],
   ['board.js', 'text/javascript; charset=utf-8'],
