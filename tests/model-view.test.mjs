@@ -6,6 +6,45 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, modelView, newGame, view } from '../src/engine.mjs';
 
+test('岔路只展示实际能落到的地点，逐项核对两图的报价和跨公共格连铺', () => {
+  for (const [mapId, from, streetId, shortcutId, neighbors] of [
+    ['harbor',6,7,15,[5,9]], ['island',3,4,12,[2,5]],
+  ]) {
+    for (const phase of ['buy','upgrade','buyout']) {
+      const state = newGame({inviteWhale:true, botCount:0, mapId},1);
+      state.current = 1;
+      Object.assign(state.players[1],{position:from,cash:800});
+      for (const id of neighbors) state.shops[id] = {owner:1,level:1};
+      if (phase !== 'buy') state.shops[streetId] = {owner:phase === 'upgrade' ? 1 : 0,level:2};
+      if (phase !== 'upgrade') state.players[1].purchaseTarget = streetId;
+      const fork = act(state,'use-compass-1').state;
+      const desk = view(fork);
+      const info = modelView(desk,{recentActionTexts:[desk.message]});
+      assert.equal(info.phase,'route');
+      assert.equal(info.本席现金,800);
+      assert.equal(info.地图,undefined);
+      assert.equal(info.最近动态,undefined);
+      assert.deepEqual(info.目的地.map(site => site.格),[streetId,shortcutId]);
+      const arrived = act(fork,'street').state;
+      assert.equal(arrived.phase,phase);
+      const settled = view(act(arrived,phase).state);
+      const shop = settled.board[streetId], quote = info.目的地[0];
+      assert.equal(quote.地点,shop.name);
+      assert.deepEqual(quote.连铺,shop.chain.map(id => settled.board[id].name));
+      assert.equal(quote.成交后整段租金,shop.chainRent);
+      assert.ok(info.路线收支[0].includes('→余' + settled.players[1].cash));
+      if (phase !== 'upgrade') assert.equal(info.购地心愿.格,streetId);
+      assert.equal(modelView(desk,{mode:'chat'}).地图.length,24);
+    }
+    const poor = newGame({inviteWhale:true, botCount:0, mapId},1);
+    poor.current = 1;
+    Object.assign(poor.players[1],{position:from,cash:22});
+    const short = modelView(view(act(poor,'use-compass-1').state)).目的地[0];
+    assert.equal(short.沿街到店还差,view(poor).board[streetId].price - 22);
+    assert.equal(short.成交后整段租金,undefined);
+  }
+});
+
 test('两次选骰之间只有棋子移动时，地图和规则说明保持共同前缀', () => {
   const state = newGame({inviteWhale:true,botCount:0}, 1);
   state.current = 1;

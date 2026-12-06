@@ -104,7 +104,7 @@ for (const [botCount, pickAction] of configurations) {
       if (pickAction === keepDie) assert.equal(rollChoices,18,'一直留骰时，每轮都应把用或留交给鲸鲸');
       else assert.ok(forced > 0,'背包用空且无人插话的普通掷骰应自动执行');
     }
-    t.diagnostic(JSON.stringify({seats:initial.players.length,strategy,rollChoices,rounds:match.view.round,actions:whaleMoves.length,
+    t.diagnostic(JSON.stringify({seats:initial.players.length,strategy,rollChoices,rounds:match.view.round,tableMoves:match.moves.length,actions:whaleMoves.length,
       modelRequests:calls,firstReads:reads,decisions,plans,forced,inputChars,estimatedInputTokens}));
   }));
 }

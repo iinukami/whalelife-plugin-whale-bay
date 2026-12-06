@@ -603,7 +603,7 @@ test('交给鲸鲸的局面保留近处选择、远处地产、真实收购与�
   }
 });
 
-test('只给唯一的普通骰或保留现金标明机械动作，背包、购买及事件照常交给玩家', () => {
+test('唯一的掷骰、保留现金和领款可自动执行，有额外选项时由玩家决定', () => {
   const state = newGame(duel, 6);
   state.current = 1;
   state.players[1].cash = 0;
@@ -623,9 +623,12 @@ test('只给唯一的普通骰或保留现金标明机械动作，背包、购�
   assert.ok(view(state).actions.every(action => !action.forced));
   state.phase = 'event';
   state.eventId = 'radio';
-  state.players[1].cash = 0;
+  state.players[1].cash = 7;
   assert.deepEqual(ids(state),['collect']);
-  assert.equal(view(state).actions[0].forced, undefined);
+  assert.equal(view(state).actions[0].forced, true);
+  state.players[1].cash = 8;
+  assert.deepEqual(ids(state),['collect','accept']);
+  assert.ok(view(state).actions.every(action => !action.forced));
 });
 
 test('鲸鲸自选骰子和开店条件，计划只办理同一回合的下一次普通买入', () => {

@@ -14,10 +14,21 @@ import { decodeTable } from './model-table.mjs';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const shops083 = '72647b39658b15ac4e8d911601b1db0e2139db8b';
 const shops084 = '3d7cf4376fa03c022422dce03d6965fd23a10e7a';
+const shops090 = '5bf25a75596493d7369c678dfa929e3fab4298b6';
 const games019 = 'cf5b0c161b06687cecc666727ad7b3622ff4aada';
 const games0110 = 'dd2cb05599f59126a80f60094f395da87d99653d';
 const at = '2026-01-01T00:00:00.000Z';
 const load = (root, path) => import(pathToFileURL(join(root, path)));
+
+async function temporaryModules(t) {
+  const tempRoot = await realpath(tmpdir());
+  const scratch = await mkdtemp(join(tempRoot,'shops-target-season-'));
+  t.after(async () => {
+    assert.equal(dirname(await realpath(scratch)),tempRoot);
+    await rm(scratch,{recursive:true});
+  });
+  return scratch;
+}
 
 // Read the original modules and their dependencies without modifying either checkout.
 async function extractModules(root, revision, dest, folders) {
@@ -144,7 +155,7 @@ async function playStep(run, desk, choice) {
           const variant = packet.view.actionOptions && modelActions.variants.find(option => option.id === action);
           // Exercise both supported reply forms for the two voluntary target declarations.
           const useOption = variant && round === 1;
-          run.requests.push({round,phase:desk.phase,target:player.purchaseTarget,action,
+          run.requests.push({seq:fromSeq+1,round,phase:desk.phase,target:player.purchaseTarget,action,
             tokens:run.estimateTokens(json),bytes:Buffer.byteLength(json),instructionTokens:run.estimateTokens(input.text),
             packedEvents:packet.events.some(Array.isArray),packedActions:Boolean(packet.view.actionOptions),
             optionReply:variant ? (useOption ? 'parameter' : 'id') : undefined});
@@ -189,12 +200,7 @@ function promptStats(run) {
 test('同一购地策略走完十八轮，逐步核对行动、资产、父插件首包与输入估算', async t => {
   const host = process.env.WHALELIFE_HOST, games = process.env.WHALELIFE_GAMES;
   assert.ok(host && games,'请设置 WHALELIFE_HOST 和 WHALELIFE_GAMES');
-  const tempRoot = await realpath(tmpdir());
-  const scratch = await mkdtemp(join(tempRoot,'shops-target-season-'));
-  t.after(async () => {
-    assert.equal(dirname(await realpath(scratch)),tempRoot);
-    await rm(scratch,{recursive:true});
-  });
+  const scratch = await temporaryModules(t);
   const {estimateTokens} = await load(host,'core/memory-engine.ts');
   const oldGame = await extractModules(repo,shops083,join(scratch,'shops'),['src','vendor']);
   const oldGames = process.env.WHALELIFE_BASE_GAMES ||
@@ -254,19 +260,29 @@ function barrierSeasonChoice(run, desk) {
   return fixedChoice(run,desk);
 }
 
-test('两张现版地图逐步对比完整公开盘面和决策摘要，路障选格不增加模型请求', async t => {
+test('两张现版地图逐步对比0.9.0、当前决策摘要及完整盘面，逐笔核对走法与输入', async t => {
   const host = process.env.WHALELIFE_HOST, games = process.env.WHALELIFE_GAMES;
   assert.ok(host && games,'请设置 WHALELIFE_HOST 和 WHALELIFE_GAMES');
   const {estimateTokens} = await load(host,'core/memory-engine.ts');
   const engine = await load(repo,'src/engine.mjs'), parent = await load(games,'src/whale.mjs');
+  const scratch = await temporaryModules(t);
+  const original = await extractModules(repo,shops090,join(scratch,'shops090'),['src','vendor']);
+  const originalEngine = await load(original,'src/engine.mjs');
   for (const [mapId,botCount] of [['harbor',2],['island',4]]) {
+    const previous = initialRun(originalEngine,parent,estimateTokens,{mapId,botCount});
     const compact = initialRun(engine,parent,estimateTokens,{mapId,botCount});
     const full = initialRun(engine,parent,estimateTokens,{mapId,botCount});
     full.fullPrompt = true;
     while (compact.state.phase !== 'finished') {
       assert.ok(compact.events.length < 400);
       const desk = engine.view(compact.state), choice = barrierSeasonChoice(compact,desk);
+      const before = originalEngine.view(previous.state);
+      assert.deepEqual(before.actions.map(a=>[a.id,a.label]),desk.actions.map(a=>[a.id,a.label]));
+      assert.deepEqual(barrierSeasonChoice(previous,before),choice);
+      await playStep(previous,before,choice);
       await playStep(compact,desk,choice);
+      assert.deepEqual(previous.state,compact.state);
+      assert.equal(previous.events.at(-1).text,compact.events.at(-1).text);
       const other = engine.view(full.state);
       assert.deepEqual(barrierSeasonChoice(full,other),choice);
       await playStep(full,other,choice);
@@ -274,12 +290,23 @@ test('两张现版地图逐步对比完整公开盘面和决策摘要，路障�
       assert.deepEqual(compact.events.at(-1),full.events.at(-1));
     }
     assert.deepEqual(compact.requests.map(r => r.action),full.requests.map(r => r.action));
+    // If a formerly requested action becomes local, verify the real event and its exact result.
+    const sent = new Map(compact.requests.map(r => [r.seq,r]));
+    const omitted = previous.requests.filter(({seq}) => !sent.has(seq));
+    for (const request of omitted) assert.equal(compact.events[request.seq-1].automatic,'forced');
+    assert.deepEqual(previous.requests.filter(r => sent.has(r.seq)).map(r => [r.seq,r.phase,r.action]),
+      compact.requests.map(r => [r.seq,r.phase,r.action]));
     const placements = compact.requests.filter(r => r.action.startsWith('place-barrier-'));
     assert.equal(placements.length,1);
     assert.equal(compact.requests.filter(r => r.action === 'stock-barrier').length,1);
     assert.ok(stats(compact).tokens < stats(full).tokens);
+    assert.ok(stats(compact).tokens < stats(previous).tokens,'同一策略的首笔桌面输入应低于0.9.0');
     const plain = compact.requests.filter(r => r.phase === 'roll' && !r.action.startsWith('place-barrier-'));
-    t.diagnostic(JSON.stringify({mapId,seats:botCount+2,summary:stats(compact),full:stats(full),
+    t.diagnostic(JSON.stringify({mapId,seats:botCount+2,previous:stats(previous),summary:stats(compact),full:stats(full),
+      phases:{previous:promptStats(previous).byPhase,current:promptStats(compact).byPhase},
+      instructions:{previous:promptStats(previous).instructions,current:promptStats(compact).instructions},
+      localSteps:omitted.map(r=>[r.round,r.phase,r.action]),
+      previousPlacementTokens:previous.requests.find(r => r.action.startsWith('place-barrier-')).tokens,
       placement:{round:placements[0].round,action:placements[0].action,inputTokens:placements[0].tokens},
       ordinaryRollRequests:plain.length,ordinaryRollMeanInputTokens:plain.length ?
         Math.round(plain.reduce((sum,r) => sum + r.tokens,0) / plain.length) : null,

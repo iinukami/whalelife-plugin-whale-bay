@@ -47,7 +47,7 @@ npm test
 npm run build
 ```
 
-产物为 `dist/whale-bay-shops-0.9.0.wlpkg.gz`，包含子游戏程序、棋盘素材、文件校验清单和许可。做隔离宿主验收时，将 `WHALELIFE_HOST` 指向宿主源码目录、`WHALELIFE_GAMES` 指向父插件源码目录，再执行 `npm run test:host`。测试使用临时实例、独立发行包和模型替身。
+产物为 `dist/whale-bay-shops-0.9.1.wlpkg.gz`，包含子游戏程序、棋盘素材、文件校验清单和许可。做隔离宿主验收时，将 `WHALELIFE_HOST` 指向宿主源码目录、`WHALELIFE_GAMES` 指向父插件源码目录，再执行 `npm run test:host`。测试使用临时实例、独立发行包和模型替身。
 
 执行 `npm run test:cost` 会在同一种子下跑完整局。四人桌和六人桌各测一局有骰就用、到集市补货，四人桌另测一局全程留骰。测试逐步核对全桌行动、最终产权、余额和排名，并统计模型请求和宿主估算的输入 token。背包用空时可以自动掷普通骰，留骰的鲸鲸每轮都要收到可选行动。要对照旧宿主或旧父插件，把 `WHALELIFE_EXPECT_DIRECT_TURNS` 设为 `0`，即可在相同棋局测量旧调用方式。
 

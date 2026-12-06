@@ -18,10 +18,16 @@ const interruption = '改主意了，这家面包房请留给我。';
 const plan = {kind:'buy-empty', tiles:'any', maxPrice:90, keepCash:200};
 const reply = value => ({text:JSON.stringify(value), toolCalls:[], usage:{}});
 
-async function putAtWhaleTurn({root, app}, sessionId, scenario) {
+async function putAtWhaleTurn({root, app}, sessionId, scenario, {cash, unread = false} = {}) {
   // Seed 1 reaches the bakery (85), seed 2 reaches a choice of routes.
-  let state = newGame({inviteWhale:true, botCount:0}, scenario === 'junction' ? 2 : 1);
+  const seed = scenario === 'radio' ? 0 : scenario === 'junction' ? 2 : 1;
+  let state = newGame({inviteWhale:true, botCount:0}, seed);
   state.current = 1;
+  if (scenario === 'radio') {
+    state.players[1].cash = cash;
+    state = act(state,'use-compass-3').state;
+    assert.equal(state.eventId,'radio');
+  }
   if (scenario === 'compass-fork') {
     state.round = 5;
     state.players[1].position = 6;
@@ -36,7 +42,7 @@ async function putAtWhaleTurn({root, app}, sessionId, scenario) {
     id, sessionId, gameId, title:'鲸湾商街', startedAt:at, version:1,
     roles:['human','whale'], state, view:view(state), moves:[],
     events:[{seq:1, round:1, kind:'chat', seat:0, at, text:atTable}],
-    seenChat:1, finished:false, keepReflection:false, contextMode:'off', reflectionStatus:'off',
+    seenChat:unread ? 0 : 1, finished:false, keepReflection:false, contextMode:'off', reflectionStatus:'off',
   };
   if (scenario === 'at-shop-with-chat') {
     for (let i = 0; i < 16; i++) {
@@ -579,6 +585,46 @@ test('鲸鲸的背包空时直接掷骰，抵达空铺仍然由鲸鲸出价', {t
     assert.equal(match.view.board[5].owner,1);
     assert.equal(match.view.players[1].cash,235);
   }));
+
+for (const [name, cash, unread] of [
+  ['事件只可领奖且没有新桌聊，领取款项不调用模型', 7, false],
+  ['事件只可领奖但有待答桌聊，鲸鲸可以领奖并接话', 7, true],
+  ['事件支出正好等于现金，领取和接受仍由鲸鲸选', 8, false],
+]) {
+  test(name, {timeout:45000}, () => withIsolatedHost(async host => {
+    const {app,json} = host;
+    const id = await putAtWhaleTurn(host,await app.sessions.current(),'radio',{cash,unread});
+    const initial = (await json(api+'?id='+id)).match.view;
+    const choices = cash < 8 ? ['collect'] : ['collect','accept'];
+    assert.deepEqual(initial.actions.map(a => a.id),choices);
+    assert.equal(initial.actions.some(a => a.forced),cash < 8);
+    const action = cash < 8 ? 'collect' : 'accept';
+    const said = '听见啦，我领了播音酬金。';
+    let requests = 0, decisions = 0;
+    app.llm.chat = async ({messages}) => {
+      requests++;
+      const board = readModelTable(messages);
+      if (!board) return requestModelTable();
+      decisions++;
+      assert.equal(board.view.phase,'event');
+      assert.deepEqual(board.view.actions.map(a => a.id),choices);
+      if (unread) assert.ok(board.events.some(e => e.kind === 'chat' && e.seat === 0 && e.text === atTable));
+      return reply({action,...(unread && {say:said})});
+    };
+    const match = await resumeAndRead(json,id);
+    checkMoves(match.moves,initial,[action]);
+    assert.equal(match.view.players[1].cash,action === 'collect' ? cash + 22 : 0);
+    assert.equal(match.view.players[1].eliminated,action === 'accept');
+    assert.equal(match.events.some(e => e.kind === 'chat' && e.seat === 1 && e.text === said),unread);
+    if (cash === 8 || unread) {
+      assert.equal(decisions,1);
+      assert.notEqual(match.moves[0].automatic,'forced');
+    } else if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS !== '0') {
+      assert.equal(requests,0);
+      assert.equal(match.moves[0].automatic,'forced');
+    }
+  }));
+}
 
 for (const [scenario,name] of [['junction','岔路'],['rival','对手的店'],['interrupt','玩家在途插话'],['over-budget','超出鲸鲸自己定的开价']]) {
   test(name+'需要新局面和鲸鲸的下一次决定',{timeout:45000},() => play(scenario));

@@ -340,10 +340,12 @@ function spendWarning(cash, price) {
 
 function eventOptions(state) {
   const card = news.find(item => item.id === state.eventId);
-  const actions = [{ id: 'collect', label: `领取 ${card.payout} 贝币` }];
-  if (state.players[state.current].cash >= card.cost) {
+  const cash = state.players[state.current].cash;
+  const canAccept = cash >= card.cost;
+  const actions = [{ id: 'collect', label: `领取 ${card.payout} 贝币`, ...(!canAccept && {forced:true}) }];
+  if (canAccept) {
     const benefit = card.bonus === 'race' ? `五成机会赢 ${card.amount} 贝币` : `${bonusNames[card.bonus]} ${card.amount}`;
-    actions.push({ id: 'accept', label: `${card.offer} · 付 ${card.cost}，${benefit}${spendWarning(state.players[state.current].cash, card.cost)}` });
+    actions.push({ id: 'accept', label: `${card.offer} · 付 ${card.cost}，${benefit}${spendWarning(cash, card.cost)}` });
   }
   return actions;
 }
@@ -476,6 +478,46 @@ function purchaseTargetActions(desk, rows) {
   return options;
 }
 
+// Only quote the card already revealed to the player. Older archives without a
+// matching public card use the usual compatibility view.
+function eventChoiceView(desk, player, target, recentActionTexts) {
+  const revealed = desk.lastEvent;
+  if (revealed?.kind !== 'choice' || revealed.tile !== player.position) return null;
+  const card = news.find(item => item.tile === revealed.tile && item.title === revealed.title && item.offer);
+  if (!card) return null;
+  const summary = {
+    rules: desk.rounds === null
+      ? '无限生存，现金归零即出局，最后一人获胜。'
+      : '现金归零即出局。打烊按现金加店产结算，未兑券不计入。',
+    phase:desk.phase, 事件:card.title, 地点:desk.board[player.position].name,
+    本席现金:player.cash, 领取后现金:player.cash + card.payout,
+  };
+  if (revealed.body && !recentActionTexts?.some(text => text.includes(revealed.body))) summary.缘由 = revealed.body;
+  if (desk.rounds != null) summary.本席后续最多行动轮数 = desk.rounds - desk.round;
+  if (target) summary.购地心愿 = {店:target.name, ...(target.owner == null
+    ? {开店价:target.price} : {收购价:target.buyoutPrice})};
+  if (!desk.actions.some(action => action.id === 'accept')) return summary;
+  const balance = player.cash - card.cost;
+  const accept = {付款后现金:balance};
+  summary.接受 = accept;
+  if (balance === 0) {
+    accept.结果 = '当场出局，名下地产清空。';
+  } else if (card.bonus === 'race') {
+    accept.赛后现金 = {五成获胜:balance + card.amount, 五成落败:balance, 平均:balance + card.amount / 2};
+  } else {
+    const previous = player[card.bonus] ?? 0;
+    accept.本席券 = {用途:bonusNames[card.bonus],已有:previous,接受后:previous + card.amount};
+    if (card.bonus === 'rentCredit') {
+      accept.本席券.兑现 = '本席踩到其他业主地产时抵租，剩余额度可留到下次。';
+      accept.对手名下店数 = desk.board.filter(tile => tile.owner != null && tile.owner !== player.seat).length;
+    }
+  }
+  if (card.bonus === 'race' || desk.round === desk.rounds) {
+    summary.各席当前净资产 = desk.players.map(p => p.eliminated ? '已出局' : p.netWorth);
+  }
+  return summary;
+}
+
 // This is a quote for the one offer in front of the whale. Cash is the
 // already-settled public balance. The platform separately supplies actions,
 // table chat and recent receipts, and can serve the complete board on demand.
@@ -548,15 +590,67 @@ function transactionView(desk, player, target, recentActionTexts) {
     return summary;
   }
   if (phase === 'buyout') offer.入账资产 = shopWorth(board[plot.id],plot.level);
+  const {chain,chainRent,level,completedDistrict} = frontageAfterDeal(desk, player, plot, phase);
+  offer.成交后 = {等级:level,连铺数:chain.length,整段租金:chainRent};
+  offer.成交后收租范围 = chain.length === 1 ? '仅本店，单独收租' : chain.map(id => board[id].name).join('、');
+  if (completedDistrict) offer.成交后.集齐街区 = plot.group;
+  return summary;
+}
+
+function frontageAfterDeal(desk, player, plot, phase) {
   const shops = desk.board.map(tile => tile.owner == null ? null : {owner:tile.owner, level:tile.level});
   const level = phase === 'upgrade' ? plot.level + 1 : phase === 'buyout' ? plot.level : 1;
   shops[plot.id] = {owner:player.seat, level};
-  const {chain,chainRent} = frontage({shops}, board[plot.id]);
-  offer.成交后 = {等级:level,连铺数:chain.length,整段租金:chainRent};
-  offer.成交后收租范围 = chain.length === 1 ? '仅本店，单独收租' : chain.map(id => board[id].name).join('、');
-  if (phase !== 'upgrade' && districts.get(board[plot.id].group).every(tile => shops[tile.id]?.owner === player.seat)) {
-    offer.成交后.集齐街区 = plot.group;
+  const completedDistrict = phase !== 'upgrade' && districts.get(board[plot.id].group).every(tile => shops[tile.id]?.owner === player.seat);
+  return {...frontage({shops}, board[plot.id]), level, completedDistrict};
+}
+
+function seasonGoal(desk) {
+  return desk.rounds === null ? '最后在场的店主获胜。' : '限轮按现金加店铺投入排名，最后一位在场店主可提前获胜。';
+}
+
+// Both branches use the movement rules, including a barrier or a fare that
+// eliminates the traveller at the junction. Keep the actual destination in the quote.
+function forkView(desk, player, route, target, recentActionTexts) {
+  const remaining = desk.routeChoice.remaining;
+  const {street, shortcut} = routePaths(route, remaining, desk.board.length, desk.barriers);
+  const income = seatIncome(desk, player);
+  const landings = [landingPreview(desk, player, income, [], street), landingPreview(desk, player, income, [], shortcut, route.fare)];
+  const [walk, ride] = landings;
+  const summary = {
+    rules:'先选路线，再结算脚下地点。现金归零立即出局。' + seasonGoal(desk),
+    phase:'route', 本席现金:player.cash,
+    岔路落点:{余步:remaining, 沿街:walk.tileId, 捷径:ride.tileId, 沿街经过码头:walk.pier, 捷径经过码头:ride.pier},
+    路线收支:landings.map(stop => stop.text),
+  };
+  const sites = [];
+  for (const id of new Set(landings.map(stop => stop.tileId))) {
+    const tile = desk.board[id];
+    const site = {格:id, 地点:tile.name};
+    if (tile.kind === 'shop') {
+      site.归属 = tile.owner == null ? '空铺' : tile.owner === player.seat ? '本席' : tile.owner + '号';
+      const phase = tile.owner == null ? 'buy' : tile.owner === player.seat ? 'upgrade' : 'buyout';
+      const price = phase === 'buy' ? tile.price : phase === 'upgrade' ? tile.upgradeCost : tile.buyoutPrice;
+      for (const [branch, stop] of landings.entries()) {
+        if (stop.tileId !== id || !Number.isSafeInteger(price)) continue;
+        const shortfall = price - (player.cash + stop.cashChange);
+        if (shortfall > 0) {
+          site.报价 = price;
+          site[branch === 0 ? '沿街到店还差' : '捷径到店还差'] = shortfall;
+        }
+      }
+      if (Number.isSafeInteger(price) && landings.some(stop => stop.tileId === id && player.cash + stop.cashChange > price)) {
+        const {chain, chainRent, completedDistrict} = frontageAfterDeal(desk,player,tile,phase);
+        site.成交后整段租金 = chainRent;
+        if (chain.length > 1) site.连铺 = chain.map(i => desk.board[i].name);
+        if (completedDistrict) site.集齐街区 = tile.group;
+      }
+    }
+    sites.push(site);
   }
+  summary.目的地 = sites;
+  if (target) summary.购地心愿 = purchaseTargetAtFork(desk,player,target.id,landings);
+  if (!recentActionTexts?.includes(desk.message)) summary.最近动态 = desk.message;
   return summary;
 }
 
@@ -569,22 +663,35 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   const player = players[seat];
   const whaleTurn = mode === 'turn' && !settled && player?.role === 'whale' && seat === publicView.current && !legacyTurn;
   const target = player?.role === 'whale' ? tiles[player.purchaseTarget] : undefined;
+  if (whaleTurn && phase === 'event') {
+    const event = eventChoiceView(publicView, player, target, recentActionTexts);
+    if (event) return event;
+  }
   if (whaleTurn && publicView.items?.some(item => item.id === 'compass') && ['buy','buyout','upgrade','market'].includes(phase)) {
     const transaction = transactionView(publicView, player, target, recentActionTexts);
     if (transaction) return transaction;
   }
   const followingTarget = whaleTurn && target && ['roll','route'].includes(phase);
+  const open = publicView.routes?.find(route => route.open);
+  if (whaleTurn && phase === 'route' && routeChoice && open && publicView.items?.some(item => item.id === 'compass')) {
+    return forkView(publicView, player, open, target, recentActionTexts);
+  }
   const whaleChoice = mode === 'turn' && !settled && seat === publicView.current && player?.role === 'whale' &&
     !legacyTurn && publicView.items?.some(item => item.id === 'compass') && publicView.actions?.length > 1;
   const showWallets = whaleChoice && ['roll', 'route', 'market'].includes(phase);
+  const rollSummary = whaleTurn && phase === 'roll' && publicView.items?.some(item => item.id === 'compass');
   const summary = {
+    ...(rollSummary && {rules:'普通骰两颗，遥控骰选1至6格。过码头领款，落集市可买' + publicView.items.map(item => item.name + item.price).join('、') +
+      '。空店可开，自店可扩至三级。先付同主连铺合租，收购脚下一店另付其总投入两倍给原主。现金归零即出局清铺。' + seasonGoal(publicView)}),
     席况字段:'每席依次列出所在格、现金、净资产、遥控骰数，末项如有为该席未兑券。本席收入已含本席加收券。现金归零出局，店铺清空。',
   };
   if (publicView.rounds === null) summary.胜负 = '不限轮，现金归零出局，最后留在场上的店主获胜。';
   if (publicView.soloTarget) summary.单人净资产目标 = publicView.soloTarget;
   // Put the relatively stable board before positions, balances and the new turn.
   if (!settled && !followingTarget) {
-    summary.地图字段 = '下标为格号，沿街递增，末格接0。普通掷两颗六面骰，遥控骰自选1至6格，落集市可花24买一枚。空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。' + (publicView.rounds === null ? '' : '打烊比净资产，按开店和扩建原价计入。');
+    summary.地图字段 = '下标为格号，沿街递增，末格接0。' + (rollSummary ? '' : '普通掷两颗六面骰，遥控骰自选1至6格，落集市可花24买一枚。') +
+      '空店[名,开价,租]，有主店[名,业主席号,等级,单店租,收购价]。每6格为一街区，集齐该区4店时一级店租翻倍。' +
+      (rollSummary || publicView.rounds === null ? '' : '打烊比净资产，按开店和扩建原价计入。');
     summary.地图 = tiles.map(tile => {
       if (tile.kind !== 'shop') return tile.name + ({pier:'（码头）',market:'（集市）',event:'（事件）'}[tile.kind] ?? '');
       if (tile.owner == null) return [tile.name, tile.price, tile.rent];
@@ -630,7 +737,6 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   if (publicView.barriers?.length) {
     summary.已设路障 = {说明:'[格号,设置者席号]，首位走到者就地停步结算，路障消失',点位:publicView.barriers.map(block => [block.tile,block.seat])};
   }
-  const open = publicView.routes?.find(route => route.open);
   if (open) {
     summary.捷径 = { 名:open.name, 从:open.from, 到:open.to, 费:open.fare };
     if (whaleChoice && phase === 'roll' && player.inventory?.barrier) {
@@ -664,12 +770,6 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
       const survivesFare = players[publicView.current].cash > open.fare;
       summary.岔路落点 = { 余步:routeChoice.remaining, 沿街:street.at(-1), 捷径:survivesFare ? shortcut.at(-1) : open.from,
         沿街经过码头:street.includes(0), 捷径经过码头:survivesFare && shortcut.includes(0) };
-      if (whaleChoice && phase === 'route') {
-        const landings = [landingPreview(publicView, player, summary.本席收入, [], street),
-          landingPreview(publicView, player, summary.本席收入, [], shortcut, open.fare)];
-        summary.路线收支 = landings.map(landing => landing.text);
-        if (target) summary.购地心愿 = purchaseTargetAtFork(publicView,player,target.id,landings);
-      }
     }
   }
   const currentTile = tiles[players[publicView.current]?.position];
