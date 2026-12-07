@@ -227,7 +227,8 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
       const a = await card.boundingBox();
       assert.equal(await page.locator('#my-cash').innerText(),'320','鲸鲸出局时顶部仍显示玩家现金');
       assert.equal(await page.locator('#my-location').innerText(),'我在鲸湾码头');
-      assert.ok(a.height <= 75,'两席反馈各占一行');
+      assert.ok(a.width >= 300,'桌面叫声卡应有足够宽度');
+      assert.ok(await card.locator('em').first().evaluate(el=>parseFloat(getComputedStyle(el).fontSize) >= 19),'动物拟声在较小桌面也要清楚');
       for (const overlay of [dlg,map.locator('.wb-camera-tools')]) {
         const b = await overlay.boundingBox();
         assert.ok(a.y+a.height<=b.y || a.y>=b.y+b.height || a.x+a.width<=b.x || a.x>=b.x+b.width,'字幕避开聊天浮窗和缩放工具');
@@ -241,7 +242,7 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
       assert.equal(await saved.count(),0,'动物拟声不占桌聊');
       await dlg.locator('[data-filter=activity]').click();
       assert.equal(await saved.count(),2);
-      await card.waitFor({state:'detached',timeout:7500});
+      await card.waitFor({state:'detached',timeout:10000});
       await page.reload();
       await saved.first().waitFor();
       assert.equal(await saved.count(),2);
@@ -265,6 +266,113 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
       assert.equal(await oldCalls.count(),2,'超过活动视图的 16 帧仍能恢复这笔租金的双方反应');
       assert.equal(archiveReads,1);
       assert.equal(await page.locator('.wb-call-card').count(),0);
+    } finally { await browser.close(); }
+  }));
+
+test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局均保留阅读顺序', {timeout:55000}, () =>
+  withIsolatedHost(async ({origin,json}) => {
+    const state = newGame({inviteWhale:true,botCount:1},6);
+    state.round=4;
+    state.current=1;
+    state.players[1].position=5;
+    state.players[2].position=7;
+    state.shops[1]={owner:0,level:1};
+    const snapshot = await json(api);
+    const active = snapshot.active = {id:randomUUID(),gameId,roles:state.players.map(p=>p.role),
+      view:view(state),version:1,events:[],finished:false};
+    const say = (seat,text) => {
+      active.events.push({kind:'chat',seq:active.events.length+1,round:4,at:new Date().toISOString(),seat,text});
+      return active.events.length;
+    };
+    say(1,'刚才我去码头看了看。');
+    const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',reducedMotion:'reduce'});
+      assert.ok((await context.request.post(origin+'/api/login',{data:{}})).ok());
+      const page = await context.newPage();
+      const errors=[];
+      page.on('pageerror',e=>errors.push(e.message));
+      await page.clock.install();
+      await page.route(origin+api,route=>route.fulfill({json:snapshot}));
+      await page.goto(origin+table);
+      const notes=page.locator('#notes'), card=page.locator('.wb-speech-card');
+      const map=page.locator('#game-board');
+      await notes.getByText('刚才我去码头看了看。',{exact:true}).waitFor();
+      const windowed='我先把摊子收一收。';
+      say(1,windowed);
+      await notes.getByText(windowed,{exact:true}).waitFor();
+      assert.equal(await card.count(),0);
+      await map.locator('.wb-full-label').click();
+      const dlg=page.locator('#desk-dialog.wb-floating');
+      await dlg.waitFor();
+      assert.equal(await card.count(),0,'进入全屏不补播已经看过的话');
+      await dlg.locator('[data-filter=activity]').click();
+      const first='海图书局我先记下了。现在买完只剩十二枚贝币，留点钱，等下一圈再看看吧。';
+      const second='沿着港边这条街再走一圈，能遇到好多有意思的小店。'.repeat(4)+'\n船票小亭的招牌上写着「<欢迎上船>」。🐳';
+      const last='那就码头见。';
+      say(0,'你看中哪家店了？');
+      const firstSeq=say(1,first);
+      // A turn with "say" is published as a chat immediately followed by its move.
+      const next=act(state,'use-compass-1');
+      active.view=view(next.state);
+      active.version++;
+      active.events.push({kind:'action',seq:active.events.length+1,round:4,seat:1,text:next.events.join(' '),at:new Date().toISOString()});
+      const secondSeq=say(1,second), lastSeq=say(1,last);
+      const speaking=(seq,n=1)=>page.locator(`.wb-speech-card[data-seq="${seq}"][data-page="${n}"]`);
+      const firstCard=speaking(firstSeq);
+      await firstCard.waitFor();
+      assert.equal(await firstCard.locator('.wb-speech-text').innerText(),first);
+      assert.equal(await firstCard.locator('.wb-speech-author b').innerText(),'鲸鲸');
+      const box=await firstCard.boundingBox();
+      assert.ok(box.width>=300);
+      assert.ok(await firstCard.locator('.wb-speech-text').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=20));
+      assert.equal(await firstCard.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      for (const obstacle of [dlg,map.locator('.wb-camera-tools')]) {
+        const b=await obstacle.boundingBox();
+        assert.ok(box.x+box.width<=b.x || b.x+b.width<=box.x || box.y+box.height<=b.y || b.y+b.height<=box.y);
+      }
+      if (process.env.WHALELIFE_SPEECH_PREVIEW) await page.screenshot({path:process.env.WHALELIFE_SPEECH_PREVIEW});
+      await dlg.locator('[data-filter=all]').click();
+      assert.equal(await notes.getByText(first,{exact:true}).count(),1);
+      async function finishPage(current) {
+        const duration=await current.evaluate(el=>parseFloat(el.style.getPropertyValue('--wb-popup-duration')));
+        assert.ok(duration>=6000);
+        await page.clock.fastForward(duration+1);
+      }
+      await finishPage(firstCard);
+      const start=speaking(secondSeq);
+      await start.waitFor();
+      const pages=Number(await start.getAttribute('data-pages'));
+      assert.ok(pages>1);
+      let read='';
+      for (let n=1;n<=pages;n++) {
+        const current=speaking(secondSeq,n);
+        await current.waitFor();
+        read+=await current.locator('.wb-speech-text').textContent();
+        await finishPage(current);
+      }
+      assert.equal(read,second,'分段显示完整保留空格、换行、标点和表情');
+      const final=speaking(lastSeq);
+      await final.waitFor();
+      assert.equal(await final.locator('.wb-speech-text').textContent(),last);
+      await finishPage(final);
+      assert.equal(await card.count(),0,'继续轮询和切换筛选均不重播');
+      await page.evaluate(()=>{
+        Object.defineProperty(document,'hidden',{value:true,configurable:true});
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      const away='你去看别处的时候，潮水又涨了一点。';
+      say(1,away);
+      await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
+      await notes.getByText(away,{exact:true}).waitFor();
+      assert.equal(await card.count(),0,'回到页面只在记录里补齐旧消息');
+      active.id=randomUUID();
+      active.events=[];
+      const existing='这桌之前已经聊过码头了。';
+      say(1,existing);
+      await notes.getByText(existing,{exact:true}).waitFor({state:'attached'});
+      assert.equal(await card.count(),0,'切桌后历史发言不会弹出');
+      assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
   }));
 

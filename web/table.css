@@ -240,22 +240,49 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .wb-call-line em { font-size:13px; font-style:normal; color:#305c4c }
 .wb-call-line[data-mood=loss] em { color:#805636 }
 .wb-call-line[data-mood=alarm] em { color:#993f2c }
-.wb-call-rail { position:fixed; z-index:12; width:250px; pointer-events:none; display:grid; gap:5px }
-.wb-call-card { padding:5px 9px; border:1px solid #aea98c; border-radius:11px 11px 3px 11px;
-  background:#fffbedf7; box-shadow:0 3px 11px #24392f33; animation:wb-call-fade 4.4s both }
-.wb-call-card .wb-call-line { display:grid; grid-template-columns:24px auto 1fr auto; gap:5px }
-.wb-call-card .wb-call-line + .wb-call-line { margin-top:3px; padding-top:3px; border-top:1px solid #ddd9c7 }
-.wb-call-card .harbour-pawn { height:22px; width:22px }
-.wb-call-card em { font-size:15px; font-weight:700; white-space:nowrap }
-.wb-call-card small { color:#52655a; font-size:11px; font-variant-numeric:tabular-nums }
+.wb-call-rail {
+  position:fixed; z-index:12; width:clamp(380px,30vw,540px); max-width:calc(100vw - 24px); pointer-events:none;
+}
+.wb-call-card {
+  padding:6px clamp(13px,1.1vw,21px); border:1px solid #9e9475; border-radius:14px 14px 4px 14px;
+  background:#fff9e9; box-shadow:0 4px 16px #18382c45; animation:wb-call-fade var(--wb-popup-duration,6s) both;
+}
+.wb-call-card .wb-call-line {
+  display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; gap:clamp(7px,.7vw,13px);
+  line-height:1.25;
+}
+.wb-call-card .wb-call-line + .wb-call-line { margin-top:2px; padding-top:2px; border-top:1px solid #d6ceba }
+.wb-call-card .wb-call-line .harbour-pawn { width:clamp(28px,2.2vw,39px); height:auto; aspect-ratio:1 }
+.wb-call-card .wb-call-line b { font-size:clamp(16px,1.1vw,21px); font-weight:650; color:#344f44 }
+.wb-call-card .wb-call-line em { font-size:clamp(21px,1.45vw,28px); font-weight:700; white-space:nowrap }
+.wb-call-card .wb-call-line small { color:#465a4e; font-size:clamp(14px,1vw,18px); font-variant-numeric:tabular-nums; white-space:nowrap }
+.wb-speech-card {
+  display:grid; grid-template-columns:clamp(48px,4vw,70px) minmax(0,1fr); gap:clamp(12px,1vw,18px);
+  align-items:center; padding:clamp(12px,1vw,18px); color:#fff9e9;
+  border:1px solid #759183; border-left:4px solid #d7b678; background:#173f39;
+}
+.wb-speech-author {
+  display:flex; flex-direction:column; align-items:center; gap:3px; text-align:center;
+  color:#f0dbac; line-height:1.22; overflow-wrap:anywhere;
+}
+.wb-speech-author .harbour-pawn {
+  width:clamp(37px,2.8vw,50px); height:auto; aspect-ratio:1; padding:3px;
+  background:#e3eddf; border-radius:50%;
+}
+.wb-speech-author b { font-size:clamp(16px,1.13vw,21px); font-weight:650 }
+.wb-speech-page { font-size:13px; color:#c3d7cb; font-variant-numeric:tabular-nums }
+.wb-speech-text {
+  min-width:0; margin:0; font-size:clamp(21px,1.45vw,28px); line-height:1.5;
+  font-weight:550; white-space:pre-wrap; overflow-wrap:anywhere;
+}
 @keyframes wb-call-fade {
-  0% {opacity:0;transform:translateX(9px)}
-  9%,73% {opacity:1;transform:none}
+  0% {opacity:0;transform:translateX(6px)}
+  3%,88% {opacity:1;transform:none}
   100% {opacity:0;transform:none}
 }
 @media (prefers-reduced-motion:reduce) {
   .wb-call-card {animation-name:wb-call-fade-still}
-  @keyframes wb-call-fade-still {0%,75%{opacity:1} 100%{opacity:0}}
+  @keyframes wb-call-fade-still {0%,88%{opacity:1} 100%{opacity:0}}
 }
 .notes-empty { color: var(--muted) }
 .notes:has(.notes-empty) { display: grid; align-content: center; text-align: center }

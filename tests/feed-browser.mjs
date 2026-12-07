@@ -47,16 +47,19 @@ test('结算后在原桌发言，由安装的父插件登记、回复并在刷�
     }
     const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
     try {
-      const context = await browser.newContext();
+      const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});
       assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
       const page = await context.newPage();
       await page.goto(origin + table);
-      await page.locator('#chat-tools').click();
+      await page.locator('#game-board .wb-full-label').click();
+      await page.locator('#desk-dialog.wb-floating').waitFor();
       assert.equal(await page.locator('#desk-dialog iframe, #desk-dialog .wb-map').count(),0);
       await page.getByRole('textbox',{name:'本桌公开消息'}).fill(text);
       await page.getByRole('button',{name:'发送',exact:true}).click();
       const notes = page.locator('#notes');
       await notes.getByText(answer,{exact:true}).waitFor();
+      const speech=page.locator('.wb-speech-card');
+      await speech.getByText(answer,{exact:true}).waitFor();
       const after = await idle();
       assert.equal(after.id,match.id);
       assert.deepEqual(after.view,match.view);
@@ -68,6 +71,7 @@ test('结算后在原桌发言，由安装的父插件登记、回复并在刷�
       await page.reload();
       await notes.getByText(text,{exact:true}).waitFor();
       await notes.getByText(answer,{exact:true}).waitFor();
+      assert.equal(await speech.count(),0,'刷新已结束的对局不会再次弹出之前的回复');
       assert.equal((await idle()).events.length,after.events.length);
     } finally { await browser.close(); }
   }));

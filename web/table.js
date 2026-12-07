@@ -105,7 +105,7 @@ function textIfChanged(node, value) {
 }
 
 const ownMatch = () => state?.active?.gameId === gameId ? state.active : null;
-const clearCallPopups = attachCallPopups(gameBoard, dialog, ownMatch);
+const popups = attachCallPopups(gameBoard, dialog, ownMatch);
 let callHistory = createCallHistory(), archiveRequested = false;
 const gameInfo = () => state?.games.find(game => game.id === gameId);
 const fullySettled = match => match.finished && (match.contextMode === 'off' || match.keepReflection === false ||
@@ -161,6 +161,7 @@ function openSeparateWindow() {
   ++pollCycle;
   ++sequence;
   clearTimeout(pollTimer);
+  popups.clear();
   const match = ownMatch();
   if (match) renderBoard({ match, board:gameBoard, details, live:false });
   document.querySelector('.workspace').inert = true;
@@ -614,7 +615,7 @@ gameBoard.addEventListener('whale-bay:step', event => {
 function render() {
   const match = ownMatch();
   if (match?.id !== lastMatchId) {
-    clearCallPopups();
+    popups.clear();
     callHistory = createCallHistory();
     archiveRequested = false;
     setVoiceTable(null);
@@ -638,14 +639,22 @@ async function refresh() {
   const request = ++sequence;
   const latest = await json(api);
   if (request !== sequence) return;
+  // Chat can arrive without a move or version bump. Use the last accepted feed
+  // snapshot, independent of the visible history filter or animation playback.
+  const previous = resumeQuietly ? null : ownMatch();
   state = latest;
+  const match = ownMatch();
   if (resumeQuietly) {
-    const match = ownMatch();
     boardKey = '';
     if (match) drawMap(match, false);
     resumeQuietly = false;
   }
   render();
+  if (match && previous?.id === match.id && !document.hidden && !separateWindow && !playing.hidden) {
+    for (let i = previous.events.length; i < match.events.length; i++) {
+      if (match.events[i].kind === 'chat') popups.say(match, match.events[i]);
+    }
+  }
 }
 
 async function confirmSeason(id, settings) {

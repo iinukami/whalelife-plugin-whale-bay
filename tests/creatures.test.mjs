@@ -92,4 +92,5 @@ test('回看按经过码头和落地分两笔计算，净额为零也能还原�
   assert.deepEqual(placeCallCard(area,204,110,{...small,top:360,bottom:665}),{left:886,top:240});
   const tools = {left:740,right:1090,top:626,bottom:660};
   assert.deepEqual(placeCallCard(area,250,63,{...small,bottom:538},tools),{left:840,top:553},'字幕可排在聊天窗与缩放工具之间');
+  assert.deepEqual(placeCallCard(area,380,74,{...small,bottom:538},tools),{left:710,top:548},'较矮桌面上的双行字幕仍留在右侧');
 });
