@@ -128,7 +128,7 @@ export function attachTableWindow(dialog, locate) {
       const ledger = node('table',null,'wb-desk-ledger');
       ledger.setAttribute('aria-label','店主账本，金额单位为贝币');
       const header = ledger.createTHead().insertRow();
-      for (const label of ['店主','店数','现金','店产','净资产']) header.append(node('th',label));
+      for (const label of ['店主','房屋数','现金','店产','净资产']) header.append(node('th',label));
       const body = ledger.createTBody();
       for (const player of rows) {
         const line = body.insertRow();
@@ -139,7 +139,9 @@ export function attachTableWindow(dialog, locate) {
           property = owned.every(t => Number.isFinite(t.buyoutPrice)) && !view.items?.some(i => i.id === 'wind')
             ? owned.reduce((sum,t) => sum + t.buyoutPrice / 2, 0) : null;
         }
-        line.append(node('th',player.name),node('td',owned.length),node('td',player.cash),node('td',property ?? '—'),
+        const houses = node('td',null,'wb-desk-count');
+        houses.append(node('strong',owned.length),' 栋');
+        line.append(node('th',player.name),houses,node('td',player.cash),node('td',property ?? '—'),
           node('td',property == null ? '—' : player.cash + property));
       }
       children.push(ledger);

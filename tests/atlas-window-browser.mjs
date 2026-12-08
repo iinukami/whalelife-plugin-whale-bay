@@ -20,14 +20,15 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     page.on('pageerror',e => errors.push(e.message));
     const gameId = 'whale-bay-shops';
     let state, events, version;
-    const load = (mapId,position) => {
-      state = newGame({inviteWhale:false,botCount:0,mapId},6);
+    const load = (mapId,position,botCount=0) => {
+      state = newGame({inviteWhale:false,botCount,mapId},6);
       state.players[0].position = position;
       state.players[0].inventory.barrier = 1;
       state.shops[1] = {owner:0,level:1};
       events = []; version = 1;
     };
     load('harbor',0);
+    state.shops[1].level = 2;
     await page.route(origin+'/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/plugins/games/api') {
@@ -42,7 +43,7 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
           version++;
         }
         return route.fulfill({json:{games:[{id:gameId}],history:[],busy:false,hearing:false,
-          active:{gameId,id:'atlas-'+state.mapId,view:view(state),roles:['human'],finished:state.phase==='finished',version,events}}});
+          active:{gameId,id:'atlas-'+state.mapId,view:view(state),roles:state.players.map(p=>p.role),finished:state.phase==='finished',version,events}}});
       }
       let file = path.startsWith(base) ? path.slice(base.length) : '';
       if (file === 'preview.json') return route.fulfill({json:{...view(state),startingCash:320}});
@@ -82,8 +83,9 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     assert.equal(await dlg.evaluate(el => el.matches(':modal')),false);
     const ledger = dlg.getByRole('table',{name:/店主账本/});
     await dlg.getByRole('button',{name:'查资料'}).click();
-    assert.deepEqual(await ledger.locator('thead th').allTextContents(),['店主','店数','现金','店产','净资产']);
-    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','1','320','55','375']);
+    assert.deepEqual(await ledger.locator('thead th').allTextContents(),['店主','房屋数','现金','店产','净资产']);
+    const firstRow = ledger.locator('tbody tr').first();
+    assert.deepEqual(await firstRow.locator('th,td').allTextContents(),['你','1 栋','320','87','407']);
     await dlg.getByRole('button',{name:'回到桌聊'}).click();
     const rect = await dlg.boundingBox();
     const hud = await page.locator('#my-desk').boundingBox();
@@ -98,7 +100,7 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await dlg.locator('#chat-input').fill('沿港看看');
     await dlg.locator('.wb-info-size').click();
     assert.ok(await dlg.evaluate(el => el.matches(':modal')));
-    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','1','320','55','375']);
+    assert.deepEqual(await firstRow.locator('th,td').allTextContents(),['你','1 栋','320','87','407']);
     assert.equal(await dlg.locator('#chat-input').inputValue(),'沿港看看');
     await dlg.locator('.wb-desk-tabs').getByRole('button',{name:'地产与地点'}).click();
     await dlg.locator('.wb-desk-link').filter({hasText:'船票小亭'}).click();
@@ -182,6 +184,20 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await page.waitForFunction(() => !document.querySelector('.wb-route-end'));
     assert.ok(commands.some(c => c.action==='ferry'));
     assert.equal(state.players[0].position,expected);
+    // Buying out a developed shop moves exactly one building between owners.
+    load('harbor',0,1);
+    state.shops[1] = {owner:1,level:2};
+    state = act(state,'use-compass-1').state;
+    await page.reload();
+    await page.locator('#chat-tools').click();
+    const secondRow = ledger.locator('tbody tr').nth(1);
+    assert.equal(await firstRow.locator('td').first().textContent(),'0 栋');
+    assert.equal(await secondRow.locator('td').first().textContent(),'1 栋');
+    const purchase = act(state,'buyout');
+    state = purchase.state; version++;
+    events.push({kind:'action',seat:0,round:state.round,text:purchase.events.join(' '),at:new Date().toISOString()});
+    await firstRow.getByRole('cell',{name:'1 栋',exact:true}).waitFor();
+    assert.equal(await secondRow.locator('td').first().textContent(),'0 栋');
     // Two actions arrive in one update. Keep the player's one shop visible while
     // walking, then show zero when the purchase spends the last coins.
     load('harbor',0);
@@ -198,9 +214,9 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
       state = next.state; version++;
       events.push({kind:'action',seat:0,round:state.round,text:next.events.join(' '),at:new Date().toISOString()});
     }
-    await ledger.locator('tbody td').first().filter({hasText:/^0$/}).waitFor();
-    assert.equal(await page.evaluate(() => window.walkingShopCount),'1','走棋时只展示已播放的产权');
-    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','0','0','0','0']);
+    await firstRow.getByRole('cell',{name:'0 栋',exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => window.walkingShopCount),'1 栋','走棋时只展示已播放的产权');
+    assert.deepEqual(await firstRow.locator('th,td').allTextContents(),['你','0 栋','0','0','0']);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });
