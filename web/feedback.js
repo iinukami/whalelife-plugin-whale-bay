@@ -94,47 +94,38 @@ export function placeCallCard(area, width, height, ...obstacles) {
   return null;
 }
 
-// Break at a nearby sentence boundary, preserving the original text and emoji.
-function speechPages(text) {
-  const parts = [];
-  let page = [], lastBreak = 0, lines = 1;
-  const graphemes = new Intl.Segmenter('zh-CN',{granularity:'grapheme'}).segment(text);
-  for (const {segment} of graphemes) {
-    page.push(segment);
-    if (/[。！？!?；;，、,\s]/u.test(segment)) lastBreak = page.length;
-    if (segment.includes('\n')) lines++;
-    if (page.length >= 72 || lines > 4) {
-      const end = lastBreak >= 42 || lines > 4 ? lastBreak : page.length;
-      parts.push(page.slice(0,end).join(''));
-      page = page.slice(end);
-      lines = 1;
-      lastBreak = 0;
-    }
-  }
-  if (page.length) parts.push(page.join(''));
-  return parts;
-}
-
 function speechCard(match, message) {
   const card = document.createElement('div');
   card.className = 'wb-call-card wb-speech-card';
   card.dataset.seq = String(message.seq);
-  card.dataset.page = String(message.page);
-  card.dataset.pages = String(message.pages);
   const author = document.createElement('div');
   author.className = 'wb-speech-author';
   const name = document.createElement('b');
   name.textContent = match.view.players[message.seat].name;
-  author.append(pawnIcon(match,message.seat),name);
-  if (message.pages > 1) {
-    const page = document.createElement('small');
-    page.className = 'wb-speech-page';
-    page.textContent = message.page + ' / ' + message.pages;
-    author.append(page);
-  }
+  const read = document.createElement('button');
+  read.type = 'button';
+  read.className = 'wb-speech-read';
+  read.textContent = '读全文';
+  read.hidden = true;
+  read.setAttribute('aria-expanded','false');
+  read.setAttribute('aria-controls','wb-speech-text');
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'wb-speech-dismiss';
+  dismiss.textContent = '×';
+  dismiss.title = '关闭这条发言';
+  dismiss.setAttribute('aria-label',dismiss.title);
+  author.append(pawnIcon(match,message.seat),name,read,dismiss);
   const words = document.createElement('p');
+  words.id = 'wb-speech-text';
   words.className = 'wb-speech-text';
-  words.textContent = message.text;
+  const aside = /^（[^（）\r\n]{1,50}）(?=\s*\S)/u.exec(message.text);
+  if (aside) {
+    const direction = document.createElement('span');
+    direction.className = 'wb-speech-aside';
+    direction.textContent = aside[0];
+    words.append(direction,message.text.slice(aside[0].length));
+  } else words.textContent = message.text;
   card.append(author,words);
   return card;
 }
@@ -142,7 +133,7 @@ function speechCard(match, message) {
 export function attachCallPopups(board, dialog, currentMatch) {
   const rail = document.createElement('aside');
   rail.className = 'wb-call-rail';
-  rail.setAttribute('aria-hidden','true'); // The same subtitles have accessible text in the activity log.
+  rail.setAttribute('aria-label','桌边发言');
   document.body.append(rail);
   const fullscreen = matchMedia('(display-mode: fullscreen)');
   const speeches = [];
@@ -173,6 +164,7 @@ export function attachCallPopups(board, dialog, currentMatch) {
       pendingCall = null;
       card = document.createElement('div');
       card.className = 'wb-call-card';
+      card.setAttribute('aria-hidden','true'); // The same calls are announced in the activity log.
       for (const call of item.calls) card.append(callLine(match,call,false));
       remaining = 6000;
     } else {
@@ -193,8 +185,29 @@ export function attachCallPopups(board, dialog, currentMatch) {
     const pane = floats ? dialog.getBoundingClientRect() : null;
     const controls = board.querySelector('.wb-camera-tools')?.getBoundingClientRect();
     rail.style.maxWidth = '';
-    const findRoom = () => area && (!dialog.open || floats) &&
-      placeCallCard(area,rail.offsetWidth,rail.offsetHeight,pane,controls);
+    const card = rail.firstElementChild;
+    const words = card.querySelector('.wb-speech-text');
+    const reading = card.hasAttribute('data-reading');
+    function findRoom() {
+      if (!area || (dialog.open && !floats)) return null;
+      if (words && !reading) {
+        // Measure rendered lines: a short multi-paragraph message can also overflow.
+        card.querySelector('.wb-speech-read').hidden = words.scrollHeight <= words.clientHeight+1;
+      }
+      const locate = () => placeCallCard(area,rail.offsetWidth,rail.offsetHeight,pane,controls);
+      card.style.removeProperty('--wb-reading-height');
+      const room = locate();
+      if (!reading || (room && room.left >= area.right-rail.offsetWidth-11)) return room;
+      // Grow within the right-hand gap before moving a reader across the board.
+      const lines = Math.ceil(words.clientHeight / parseFloat(getComputedStyle(words).lineHeight));
+      for (let n=lines-1; n>=3; n--) {
+        card.style.setProperty('--wb-reading-height',n+'lh');
+        const shorter = locate();
+        if (shorter && (!room || shorter.left > room.left)) return shorter;
+      }
+      card.style.removeProperty('--wb-reading-height');
+      return room;
+    }
     let location = findRoom();
     if (area && !location && (!dialog.open || floats)) {
       const preferred = rail.offsetWidth;
@@ -209,13 +222,15 @@ export function attachCallPopups(board, dialog, currentMatch) {
     if (location) {
       rail.style.left = location.left + 'px';
       rail.style.top = location.top + 'px';
+    }
+    if (location && !(words && (reading || card.matches(':hover, :focus-within')))) {
       if (timer == null) {
         rail.firstElementChild.style.animationPlayState = 'running';
         deadline = performance.now()+remaining;
         timer = setTimeout(playNext,remaining);
       }
     } else if (timer != null) {
-      // Keep a line until there has actually been enough room and time to read it.
+      // Keep the line on screen while the player reads or another window covers it.
       rail.firstElementChild.style.animationPlayState = 'paused';
       remaining = Math.max(0,deadline-performance.now());
       clearTimeout(timer);
@@ -225,8 +240,7 @@ export function attachCallPopups(board, dialog, currentMatch) {
   function say(match,event) {
     if (!enabled() || !match || match.id!==currentMatch()?.id || event.kind!=='chat' ||
         match.view.players[event.seat]?.role!=='whale' || typeof event.text!=='string' || !event.text.trim()) return;
-    const pages = speechPages(event.text);
-    pages.forEach((text,index) => speeches.push({matchId:match.id,seat:event.seat,seq:event.seq,text,page:index+1,pages:pages.length}));
+    speeches.push({matchId:match.id,seat:event.seat,seq:event.seq,text:event.text});
     if (!active || active.calls) playNext();
   }
   board.addEventListener('whale-bay:calls',({detail}) => {
@@ -235,6 +249,36 @@ export function attachCallPopups(board, dialog, currentMatch) {
     pendingCall = {matchId:match.id,calls:detail.calls};
     if (!active) playNext();
   });
+  rail.addEventListener('click',event => {
+    if (event.target.closest('.wb-speech-dismiss')) { playNext(); return; }
+    const button = event.target.closest('.wb-speech-read');
+    if (!button) return;
+    const card = button.closest('.wb-speech-card');
+    const reading = card.toggleAttribute('data-reading');
+    button.setAttribute('aria-expanded',String(reading));
+    button.textContent = reading ? '收起' : '读全文';
+    const words = card.querySelector('.wb-speech-text');
+    if (reading) words.tabIndex = 0;
+    else {
+      words.removeAttribute('tabindex');
+      words.scrollTop = 0;
+    }
+    position();
+    if (reading) words.focus({preventScroll:true});
+  });
+  rail.addEventListener('keydown',event => {
+    const card = event.target.closest('.wb-speech-card[data-reading]');
+    if (event.key !== 'Escape' || !card) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const read = card.querySelector('.wb-speech-read');
+    read.click();
+    read.focus({preventScroll:true});
+  });
+  rail.addEventListener('pointerenter',position);
+  rail.addEventListener('pointerleave',position);
+  rail.addEventListener('focusin',position);
+  rail.addEventListener('focusout',() => queueMicrotask(position));
   new MutationObserver(position).observe(dialog,{attributes:true,attributeFilter:['open','class','style']});
   new MutationObserver(position).observe(document.body,{attributes:true,attributeFilter:['class']});
   const resize = new ResizeObserver(position);

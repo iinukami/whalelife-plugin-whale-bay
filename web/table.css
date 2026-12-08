@@ -135,6 +135,7 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .start-actions { display:flex; gap:10px }
 .start-actions .secondary { flex:none }
 .restart-note { margin:0; padding:8px 12px; background:#f2ead7; border-left:3px solid #be9153; color:#574733 }
+#restart-farewell { margin:0; padding:8px 12px; border-inline-start:3px solid #598271; color:var(--teal); white-space:pre-wrap; max-height:8em; overflow:auto }
 .field,.invite { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px }
 .field select,.field input[type=number] { color: var(--ink); border: 1px solid #a8b1a0; border-radius: 5px; padding: 5px 7px; min-height: 34px; background: #fffdf5 }
 .field input[type=number] { width: 9em }
@@ -260,23 +261,42 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .wb-call-card .wb-call-line em { font-size:clamp(21px,1.45vw,28px); font-weight:700; white-space:nowrap }
 .wb-call-card .wb-call-line small { color:#465a4e; font-size:clamp(14px,1vw,18px); font-variant-numeric:tabular-nums; white-space:nowrap }
 .wb-speech-card {
-  display:grid; grid-template-columns:clamp(48px,4vw,70px) minmax(0,1fr); gap:clamp(12px,1vw,18px);
-  align-items:center; padding:clamp(12px,1vw,18px); color:#fff9e9;
-  border:1px solid #759183; border-left:4px solid #d7b678; background:#173f39;
+  display:grid; gap:6px; padding:9px clamp(14px,1.2vw,21px) 12px; color:#1c3832; pointer-events:auto;
+  background:#fffcf2; border:1px solid #b4b59e; border-top:3px solid #47776d;
+  border-radius:12px 12px 4px 12px; box-shadow:0 3px 14px #15392e36;
 }
 .wb-speech-author {
-  display:flex; flex-direction:column; align-items:center; gap:3px; text-align:center;
-  color:#f0dbac; line-height:1.22; overflow-wrap:anywhere;
+  display:flex; align-items:center; gap:8px; min-width:0; color:#326052; line-height:1.2;
 }
 .wb-speech-author .harbour-pawn {
-  width:clamp(37px,2.8vw,50px); height:auto; aspect-ratio:1; padding:3px;
-  background:#e3eddf; border-radius:50%;
+  width:clamp(28px,2.2vw,36px); height:auto; aspect-ratio:1; flex:none;
 }
-.wb-speech-author b { font-size:clamp(16px,1.13vw,21px); font-weight:650 }
-.wb-speech-page { font-size:13px; color:#c3d7cb; font-variant-numeric:tabular-nums }
+.wb-speech-author b { flex:1; min-width:0; overflow-wrap:anywhere; font-size:clamp(16px,1.1vw,19px); font-weight:650 }
+.wb-speech-author button {
+  min-height:28px; padding:2px 6px; border:0; border-radius:5px; color:#3b6052; background:transparent;
+}
+.wb-speech-author button:hover { background:#e7eddf }
+.wb-speech-read { font-size:14px; white-space:nowrap }
+.wb-speech-read::after {
+  content:''; display:inline-block; width:6px; height:6px; margin:0 2px 3px 7px;
+  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
+}
+.wb-speech-read[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0 }
+.wb-speech-dismiss { width:28px; font:22px/1 system-ui,sans-serif }
 .wb-speech-text {
-  min-width:0; margin:0; font-size:clamp(21px,1.45vw,28px); line-height:1.5;
-  font-weight:550; white-space:pre-wrap; overflow-wrap:anywhere;
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+  min-width:0; margin:0; font-size:clamp(20px,1.4vw,26px); line-height:1.5;
+  font-weight:450; overflow-wrap:anywhere; white-space:pre-line;
+}
+.wb-speech-card[data-reading] .wb-speech-text {
+  display:block; max-height:var(--wb-reading-height,min(28dvh,260px)); overflow-y:auto;
+  white-space:pre-wrap; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#81988a transparent;
+}
+.wb-speech-aside { color:#52665c; font-size:.9em }
+.wb-speech-text:focus-visible { outline:2px solid #719184; outline-offset:2px; border-radius:2px }
+.wb-speech-card:is(:hover,:focus-within,[data-reading]) {
+  /* A paused fade should stay readable even when the pointer arrives at its very end. */
+  opacity:1 !important; transform:none !important;
 }
 @keyframes wb-call-fade {
   0% {opacity:0;transform:translateX(6px)}

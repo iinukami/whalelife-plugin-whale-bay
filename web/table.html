@@ -69,6 +69,7 @@
           <dl class="facts"><div><dt>棋盘</dt><dd id="site-count">—</dd></div><div><dt>赛程</dt><dd id="round-count">—</dd></div><div><dt>本钱</dt><dd id="starting-cash">—</dd></div></dl>
           <form id="start-form">
             <p id="restart-note" class="restart-note" role="status" hidden></p>
+            <blockquote id="restart-farewell" hidden></blockquote>
             <label class="field"><span>地图关卡</span><select id="level-map"><option value="harbor">四区港湾</option><option value="island">环岛商路</option></select></label>
             <p class="level-description" id="level-description"></p>
             <label class="field"><span>赛程</span><select id="season-mode"><option value="classic">经典 · 18 轮</option><option value="custom">自定轮数</option><option value="survival">无限生存</option></select></label>
@@ -81,6 +82,7 @@
             <p id="setup-error" class="message" role="alert" hidden></p>
             <div class="start-actions">
               <button id="cancel-start" class="secondary" type="button" hidden>取消</button>
+              <button id="retry-farewell" class="secondary" type="button" hidden>重试发言</button>
               <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
             </div>
           </form>

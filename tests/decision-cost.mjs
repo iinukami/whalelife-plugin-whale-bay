@@ -600,11 +600,16 @@ for (const [name, cash, unread] of [
     assert.equal(initial.actions.some(a => a.forced),cash < 8);
     const action = cash < 8 ? 'collect' : 'accept';
     const said = '听见啦，我领了播音酬金。';
-    let requests = 0, decisions = 0;
+    let requests = 0, decisions = 0, farewells = 0;
     app.llm.chat = async ({messages}) => {
       requests++;
       const board = readModelTable(messages);
       if (!board) return requestModelTable();
+      if (board.view.phase === 'farewell') {
+        farewells++;
+        assert.deepEqual(board.view.actions.map(a => a.id),['farewell']);
+        return reply({action:'farewell',say:'贝币花光啦，下次见。'});
+      }
       decisions++;
       assert.equal(board.view.phase,'event');
       assert.deepEqual(board.view.actions.map(a => a.id),choices);
@@ -612,7 +617,9 @@ for (const [name, cash, unread] of [
       return reply({action,...(unread && {say:said})});
     };
     const match = await resumeAndRead(json,id);
-    checkMoves(match.moves,initial,[action]);
+    const eliminated = action === 'accept';
+    checkMoves(match.moves,initial,eliminated ? [action,'farewell'] : [action]);
+    assert.equal(farewells,eliminated ? 1 : 0);
     assert.equal(match.view.players[1].cash,action === 'collect' ? cash + 22 : 0);
     assert.equal(match.view.players[1].eliminated,action === 'accept');
     assert.equal(match.events.some(e => e.kind === 'chat' && e.seat === 1 && e.text === said),unread);

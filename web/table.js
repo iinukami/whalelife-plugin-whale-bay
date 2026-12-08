@@ -281,9 +281,17 @@ function updateSetup() {
   if (replacing) hint = reason || '确认后将结束本局（' + roundLabel(match.view) + '）。棋盘和桌聊会保存在对局记录中。' +
     (match.keepReflection ? '新局会在大厅的局后记录保存完毕后开始。' : '');
   if (inDialog && match?.finished && !fullySettled(match)) hint = state.error || '正在按大厅设置保存局后记录，完成后可以开新局。';
-  if (queuedStart) hint = '本局已收桌，等局后记录保存完毕就开新局。';
+  if (queuedStart) {
+    if (match.view.farewell) hint = state.error || '鲸鲸正在跟这一桌道别。';
+    else hint = fullySettled(match) ? '即将开始下一局。' : '本局已收桌，等局后记录保存完毕就开新局。';
+  }
   textIfChanged(byId('restart-note'), hint);
   byId('restart-note').hidden = !hint;
+  byId('restart-farewell').hidden = !queuedStart?.quote;
+  if (queuedStart?.quote) textIfChanged(byId('restart-farewell'), queuedStart.quote);
+  const retryFarewell = byId('retry-farewell');
+  retryFarewell.hidden = !(inDialog && match?.view.farewell && state.error && !state.busy);
+  retryFarewell.disabled = busy;
   byId('cancel-start').hidden = !inDialog;
   byId('cancel-start').disabled = busy;
   textIfChanged(byId('cancel-start'), queuedStart ? '留在本桌' : '取消');
@@ -295,6 +303,7 @@ function updateSetup() {
 }
 
 function restartUnavailable(match) {
+  if (match.view.farewell) return '鲸鲸正在桌边发言。';
   if (match.view.players[match.view.current]?.role !== 'human') return '轮到你行动时可以重新开局。';
   if (!match.view.actions.some(choice => choice.id === 'end-season')) return '这桌沿用旧版操作。先完成眼前这一步，轮到你时即可重新开局。';
   if (setupMatch.version !== match.version) return '棋盘已有新进展，请关闭后再点「重新开局」。';
@@ -593,11 +602,12 @@ function presentTurn(match) {
   }
   const { view } = match, current = view.players[view.current];
   const spectating = view.players.some(player => player.role === 'human' && player.eliminated);
-  textIfChanged(byId('map-mode'), match.finished ? '已打烊' : spectating ? '已出局 · 观战中' : '营业中');
+  textIfChanged(byId('map-mode'), match.finished || view.farewell?.ending ? '已打烊' : spectating ? '已出局 · 观战中' : '营业中');
   textIfChanged(byId('turn-round'), roundLabel(view) + (view.phase === 'event' ? '　·　港湾事件' : ''));
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
   const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', market:'要在集市补货吗？', event:view.lastEvent?.title || '街头抉择' };
-  textIfChanged(byId('turn-label'), match.finished ? (view.endReason === 'restart' ? '本局提前收桌' : '本季打烊') : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
+  const turn = view.farewell ? current.name + '的桌边发言' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合';
+  textIfChanged(byId('turn-label'), match.finished ? (view.endReason === 'restart' ? '本局提前收桌' : '本季打烊') : turn);
   let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
   if (view.phase === 'buyout' && hasRetiredDice(match)) {
     summary = '这桌保存的是旧报价。店租已结清，查看新报价后可决定是否收购。';
@@ -775,7 +785,7 @@ function updateInformation(match) {
   tableWindow.update(match,frame);
   const current = frame?.current ?? view.current;
   textIfChanged(byId('info-round'), (view.mapName ? view.mapName + ' · ' : '') + roundLabel(view, frame?.round ?? view.round));
-  textIfChanged(byId('info-turn'), !frame && match.finished ? '已结算' : view.players[current].name + '的回合');
+  textIfChanged(byId('info-turn'), !frame && match.finished ? '已结算' : view.players[current].name + (!frame && view.farewell ? '的桌边发言' : '的回合'));
   textIfChanged(byId('info-seats-label'), '同桌店主 · ' + view.players.length + ' 位');
   const roster = byId('info-roster');
   view.players.forEach((player, seat) => {
@@ -1053,6 +1063,12 @@ bagButton.addEventListener('click', () => {
 byId('history-button').addEventListener('click', showHistory);
 restartButton.addEventListener('click', openNewGame);
 byId('cancel-start').addEventListener('click', () => dialog.close());
+byId('retry-farewell').addEventListener('click', () => {
+  const match = ownMatch();
+  if (match?.id === setupMatch?.id && match?.view.farewell && state.error && !state.busy) {
+    void send({op:'retry', id:match.id});
+  }
+});
 byId('change-pawns').addEventListener('click', () => {
   const match = ownMatch();
   if (!match) return;
@@ -1087,7 +1103,18 @@ function continueRestart() {
   if (!queuedStart || busy) return;
   const match = ownMatch();
   if (!dialog.open || dialogKind !== 'setup' || match?.id !== queuedStart.id) { queuedStart = null; return; }
-  if (!match.finished || state.busy) return;
+  if (!match.finished) return;
+  // On an automatic restart the setup dialog covers table talk. Give the last
+  // spoken line a moment here before the old table leaves the screen.
+  if (!queuedStart.quote && match.settlementSeq) {
+    const line = match.events[match.settlementSeq - 2];
+    if (line?.kind === 'chat' && line.seq > queuedStart.afterSeq && match.roles?.[line.seat] === 'whale') {
+      queuedStart.quote = match.view.players[line.seat].name + '：' + line.text;
+      queuedStart.readUntil = Date.now() + Math.min(8000, Math.max(3500, [...line.text].length * 160));
+      updateSetup();
+    }
+  }
+  if (state.busy || Date.now() < (queuedStart.readUntil ?? 0)) return;
   if (!fullySettled(match)) {
     if (state.error) {
       queuedStart = null;
@@ -1118,7 +1145,7 @@ byId('start-form').addEventListener('submit', async e => {
       const source = setupMatch;
       const ended = await send({op:'action', id:match.id, version:source.version, action:'end-season'});
       if (ended && dialog.open && dialogKind === 'setup' && setupMatch === source && ownMatch()?.id === match.id) {
-        queuedStart = {id:match.id, seating, settings};
+        queuedStart = {id:match.id, afterSeq:match.events.at(-1)?.seq ?? 0, seating, settings};
         updateSetup();
         continueRestart();
       }

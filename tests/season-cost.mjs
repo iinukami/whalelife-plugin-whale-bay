@@ -23,30 +23,61 @@ function keepDie(desk) {
   return desk.actions.find(action => action.id === preferred)?.id ?? desk.actions[0].id;
 }
 
-function referenceSeason(initial, pickAction) {
+function verifyReplay(match, initial, pickAction, requests, includesFarewells) {
   let state = initial;
-  const moves = [];
+  let moveIndex = 0, requestIndex = 0;
+  const receipts = [], farewellRounds = [];
+  const optionList = actions => actions.map(({id,label}) => [id,label]).sort(([a],[b]) => a.localeCompare(b));
+  function checkAction(move,round,seat,id,label) {
+    assert.deepEqual([move.round,move.seat,move.action],[round,seat,label]);
+    if (move.actionId !== undefined || process.env.WHALELIFE_EXPECT_DIRECT_TURNS !== '0') assert.equal(move.actionId,id);
+  }
   while (state.phase !== 'finished') {
-    assert.ok(moves.length < 400);
+    assert.ok(moveIndex < 400);
     const desk = view(state);
     const seat = state.current;
     const id = state.players[seat].role === 'bot' ? bot(state) : pickAction(desk);
-    moves.push([state.round,seat,desk.actions.find(option => option.id === id).label]);
+    const move = match.moves[moveIndex++];
+    const chosen = desk.actions.find(option => option.id === id);
+    checkAction(move,desk.round,seat,id,chosen.label);
+    receipts.push({round:move.round,seat,id,automatic:move.automatic ?? null});
+    if (state.players[seat].role === 'whale' && !move.automatic) {
+      const packet = requests[requestIndex++];
+      assert.deepEqual([packet.round,packet.current,packet.phase],[desk.round,seat,desk.phase]);
+      assert.deepEqual(optionList(packet.actions),optionList(desk.actions),'所有合法走法和说明都应送达本席');
+    }
     state = act(state,id).state;
+    const next = view(state);
+    const newlyOut = next.players.filter(p => p.eliminated && !desk.players[p.seat].eliminated);
+    const farewellDue = includesFarewells && (next.finished ||
+      (!desk.players[1].eliminated && newlyOut.some(p => p.role !== 'bot')));
+    if (farewellDue) {
+      const pending = move.view;
+      const acknowledgment = match.moves[moveIndex++];
+      const {actions} = pending;
+      assert.deepEqual(actions.map(a => a.id),['farewell']);
+      assert.deepEqual(pending,{...next,actions,current:1,round:desk.round,phase:'farewell',finished:false,routeChoice:null,
+        farewell:{seat:1,round:desk.round,ending:next.finished ? 'finished' : null,eliminatedSeats:newlyOut.map(p=>p.seat)}});
+      checkAction(acknowledgment,desk.round,1,'farewell',actions[0].label);
+      assert.equal(acknowledgment.automatic,undefined);
+      const frame = {seq:state.seq+1,round:desk.round,seat:1};
+      state = {...state,seq:frame.seq,trail:[...state.trail,frame].slice(-16)};
+      assert.deepEqual(acknowledgment.view,view(state),'发言只追加一个回放帧，走法、现金、产权及下一行动必须完整保留');
+      farewellRounds.push(desk.round);
+    } else assert.deepEqual(move.view,next);
   }
-  return {moves, final:view(state)};
+  assert.equal(moveIndex,match.moves.length);
+  assert.equal(requestIndex,requests.length);
+  assert.deepEqual(match.view,view(state));
+  return {receipts,farewellRounds};
 }
 
 const configurations = [[2, spendDie], [4, spendDie], [2, keepDie]];
 const requestedBots = process.env.WHALELIFE_COST_BOTS;
 if (requestedBots !== undefined) assert.ok([2,4].includes(Number(requestedBots)),'WHALELIFE_COST_BOTS 可设为 2 或 4');
-for (const [botCount, pickAction] of configurations) {
-  if (requestedBots !== undefined && Number(requestedBots) !== botCount) continue;
-  const strategy = pickAction === keepDie ? '全程留骰' : '有骰就用';
-  test((botCount + 2) + ' 席' + strategy + '打完十八轮，核对每一步并累计模型请求和输入', {timeout:150000}, t =>
-  withIsolatedHost(async ({app,root,json}) => {
+async function runSeason(botCount, pickAction, packagePath) {
+  return withIsolatedHost(async ({app,root,json}) => {
     const initial = newGame({inviteWhale:true,botCount},1);
-    const reference = referenceSeason(initial, pickAction);
     const sessionId = await app.sessions.current(), id = randomUUID();
     // A fixed ordinary conversation makes the full-context comparison reproducible.
     app.llm.chat = async () => ({text:'记下了。',toolCalls:[],usage:{}});
@@ -58,18 +89,26 @@ for (const [botCount, pickAction] of configurations) {
     await app.runtime.action('games','reload');
 
     const {estimateTokens} = await import(pathToFileURL(join(process.env.WHALELIFE_HOST,'core/memory-engine.ts')));
-    let calls = 0, reads = 0, decisions = 0, rollChoices = 0, inputChars = 0, estimatedInputTokens = 0;
+    let calls = 0, reads = 0, rollChoices = 0, inputChars = 0, estimatedInputTokens = 0;
+    const requests = [], farewells = [];
     app.llm.chat = async req => {
       const input = JSON.stringify({messages:req.messages,tools:req.tools ?? []});
       calls++;
       inputChars += input.length;
-      estimatedInputTokens += estimateTokens(input);
+      const tokens = estimateTokens(input);
+      estimatedInputTokens += tokens;
       const board = readModelTable(req.messages);
       if (!board) {
         reads++;
         return requestModelTable();
       }
-      decisions++;
+      if (board.view.phase === 'farewell') {
+        assert.deepEqual(board.view.actions.map(option => option.id),['farewell']);
+        farewells.push({round:board.view.round,inputTokens:tokens,chars:input.length});
+        return {text:JSON.stringify({action:'farewell',say:'能和大家一起逛商街真好。'}),usage:{},toolCalls:[]};
+      }
+      const {round,current,phase,actions} = board.view;
+      requests.push({round,current,phase,actions});
       if (board.view.phase === 'roll' && board.view.actions.some(option => option.id === 'use-compass-2')) rollChoices++;
       const action = pickAction(board.view);
       const reply = {action};
@@ -92,19 +131,43 @@ for (const [botCount, pickAction] of configurations) {
       await json(api,{op:'action',id,version:active.version,action:pickAction(active.view)});
     }
     const {match} = await json(api+'?id='+id);
-    assert.deepEqual(match.moves.map(m => [m.round,m.seat,m.action]),reference.moves);
-    assert.deepEqual(match.view,reference.final);
-    const whaleMoves = match.moves.filter(m => m.seat === 1);
+    const {receipts,farewellRounds} = verifyReplay(match,initial,pickAction,requests,!packagePath);
+    assert.deepEqual(farewells.map(f => f.round),farewellRounds);
+    assert.deepEqual(farewellRounds,packagePath ? [] : pickAction === keepDie ? [14,18] : [18]);
+    const whaleMoves = receipts.filter(m => m.seat === 1);
     const plans = whaleMoves.filter(m => m.automatic === 'plan').length;
     const forced = whaleMoves.filter(m => m.automatic === 'forced').length;
+    const decisions = requests.length;
     assert.equal(decisions + plans + forced,whaleMoves.length);
-    assert.equal(calls,reads + decisions);
+    assert.equal(calls,reads + decisions + farewells.length);
     if (process.env.WHALELIFE_EXPECT_DIRECT_TURNS !== '0') {
       assert.equal(reads,0,'普通决策首笔应已有盘面');
+      assert.equal(decisions,pickAction === keepDie ? 32 : 13,'同一走法的常规决策请求数应保持原基线');
       if (pickAction === keepDie) assert.equal(rollChoices,18,'一直留骰时，每轮都应把用或留交给鲸鲸');
       else assert.ok(forced > 0,'背包用空且无人插话的普通掷骰应自动执行');
     }
-    t.diagnostic(JSON.stringify({seats:initial.players.length,strategy,rollChoices,rounds:match.view.round,tableMoves:match.moves.length,actions:whaleMoves.length,
-      modelRequests:calls,firstReads:reads,decisions,plans,forced,inputChars,estimatedInputTokens}));
-  }));
+    return {receipts,stats:{rounds:match.view.round,tableMoves:receipts.length,whaleMoves:whaleMoves.length,
+      rollChoices,modelRequests:calls,firstReads:reads,decisions,plans,forced,inputChars,estimatedInputTokens,farewells}};
+  },{packagePath});
+}
+
+// Provide the archived 0.9.4 package to measure the effect of a farewell on later inputs too.
+for (const [botCount, pickAction] of configurations) {
+  if (requestedBots !== undefined && Number(requestedBots) !== botCount) continue;
+  const strategy = pickAction === keepDie ? '全程留骰' : '有骰就用';
+  test((botCount + 2) + ' 席' + strategy + '打完十八轮，核对每一步并累计模型请求和输入', {timeout:300000}, async t => {
+    const {receipts,stats} = await runSeason(botCount,pickAction);
+    const result = {seats:botCount+2,strategy,...stats};
+    if (process.env.WHALELIFE_COST_BASE_PACKAGE) {
+      const base = await runSeason(botCount,pickAction,process.env.WHALELIFE_COST_BASE_PACKAGE);
+      assert.deepEqual(receipts,base.receipts,'同盘的每步行动、计划及自动执行方式均应相同');
+      const extraCalls = stats.modelRequests - base.stats.modelRequests;
+      assert.equal(extraCalls,stats.farewells.length);
+      const extraInput = stats.estimatedInputTokens - base.stats.estimatedInputTokens;
+      const farewellInput = stats.farewells.reduce((total,f) => total + f.inputTokens,0);
+      Object.assign(result,{baseModelRequests:base.stats.modelRequests,baseEstimatedInputTokens:base.stats.estimatedInputTokens,
+        extraCalls,extraInput,farewellInput,otherInputDelta:extraInput - farewellInput});
+    }
+    t.diagnostic(JSON.stringify(result));
+  });
 }

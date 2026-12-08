@@ -269,7 +269,7 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
     } finally { await browser.close(); }
   }));
 
-test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局均保留阅读顺序', {timeout:55000}, () =>
+test('全屏逐条展示鲸鲸的桌聊原话，长发言可在一张卡片上连续阅读', {timeout:55000}, () =>
   withIsolatedHost(async ({origin,json}) => {
     const state = newGame({inviteWhale:true,botCount:1},6);
     state.round=4;
@@ -308,7 +308,7 @@ test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局�
       assert.equal(await card.count(),0,'进入全屏不补播已经看过的话');
       await dlg.locator('[data-filter=activity]').click();
       const first='海图书局我先记下了。现在买完只剩十二枚贝币，留点钱，等下一圈再看看吧。';
-      const second='沿着港边这条街再走一圈，能遇到好多有意思的小店。'.repeat(4)+'\n船票小亭的招牌上写着「<欢迎上船>」。🐳';
+      const second='（从船舷边探头）'+'沿着港边这条街再走一圈，能遇到好多有意思的小店。'.repeat(12)+'\n\n  船票小亭的招牌上写着「<欢迎上船>」。🐳';
       const last='那就码头见。';
       say(0,'你看中哪家店了？');
       const firstSeq=say(1,first);
@@ -318,7 +318,7 @@ test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局�
       active.version++;
       active.events.push({kind:'action',seq:active.events.length+1,round:4,seat:1,text:next.events.join(' '),at:new Date().toISOString()});
       const secondSeq=say(1,second), lastSeq=say(1,last);
-      const speaking=(seq,n=1)=>page.locator(`.wb-speech-card[data-seq="${seq}"][data-page="${n}"]`);
+      const speaking=seq=>page.locator(`.wb-speech-card[data-seq="${seq}"]`);
       const firstCard=speaking(firstSeq);
       await firstCard.waitFor();
       assert.equal(await firstCard.locator('.wb-speech-text').innerText(),first);
@@ -326,7 +326,7 @@ test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局�
       const box=await firstCard.boundingBox();
       assert.ok(box.width>=300);
       assert.ok(await firstCard.locator('.wb-speech-text').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=20));
-      assert.equal(await firstCard.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      assert.ok(await firstCard.getByRole('button',{name:'读全文'}).isHidden());
       for (const obstacle of [dlg,map.locator('.wb-camera-tools')]) {
         const b=await obstacle.boundingBox();
         assert.ok(box.x+box.width<=b.x || b.x+b.width<=box.x || box.y+box.height<=b.y || b.y+b.height<=box.y);
@@ -334,28 +334,40 @@ test('全屏逐条展示鲸鲸的桌聊原话，长句、筛选和返回对局�
       if (process.env.WHALELIFE_SPEECH_PREVIEW) await page.screenshot({path:process.env.WHALELIFE_SPEECH_PREVIEW});
       await dlg.locator('[data-filter=all]').click();
       assert.equal(await notes.getByText(first,{exact:true}).count(),1);
-      async function finishPage(current) {
+      async function passReadingTime(current) {
         const duration=await current.evaluate(el=>parseFloat(el.style.getPropertyValue('--wb-popup-duration')));
         assert.ok(duration>=6000);
         await page.clock.fastForward(duration+1);
       }
-      await finishPage(firstCard);
-      const start=speaking(secondSeq);
-      await start.waitFor();
-      const pages=Number(await start.getAttribute('data-pages'));
-      assert.ok(pages>1);
-      let read='';
-      for (let n=1;n<=pages;n++) {
-        const current=speaking(secondSeq,n);
-        await current.waitFor();
-        read+=await current.locator('.wb-speech-text').textContent();
-        await finishPage(current);
-      }
-      assert.equal(read,second,'分段显示完整保留空格、换行、标点和表情');
+      await passReadingTime(firstCard);
+      const long=speaking(secondSeq);
+      const words=long.locator('.wb-speech-text');
+      const read=long.getByRole('button',{name:'读全文'});
+      await read.waitFor();
+      assert.equal(await words.textContent(),second,'整段原话保留空格、换行、标点和表情');
+      assert.equal(await words.locator('.wb-speech-aside').innerText(),'（从船舷边探头）');
+      assert.ok(await words.evaluate(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)*3+1));
+      assert.equal(await long.locator('[data-page],.wb-speech-page').count(),0);
+      await long.hover();
+      await passReadingTime(long);
+      assert.ok(await long.isVisible(),'悬停阅读期间不会切换到下一条发言');
+      await read.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await long.locator('.wb-speech-read').getAttribute('aria-expanded'),'true');
+      assert.ok(await words.evaluate(el=>document.activeElement===el && el.scrollHeight>el.clientHeight));
+      await page.keyboard.press('End');
+      await page.waitForFunction(()=>document.querySelector('.wb-speech-text')?.scrollTop>0);
+      await page.mouse.move(3,3);
+      await passReadingTime(long);
+      assert.equal(await words.textContent(),second);
+      await page.keyboard.press('Escape');
+      assert.equal(await long.locator('.wb-speech-read').getAttribute('aria-expanded'),'false');
+      await long.getByRole('button',{name:'关闭这条发言'}).click();
+      await page.mouse.move(3,3);
       const final=speaking(lastSeq);
       await final.waitFor();
       assert.equal(await final.locator('.wb-speech-text').textContent(),last);
-      await finishPage(final);
+      await passReadingTime(final);
       assert.equal(await card.count(),0,'继续轮询和切换筛选均不重播');
       await page.evaluate(()=>{
         Object.defineProperty(document,'hidden',{value:true,configurable:true});

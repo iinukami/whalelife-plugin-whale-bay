@@ -277,7 +277,10 @@ test('两张现版地图逐步对比0.9.0、当前决策摘要及完整盘面，
       assert.ok(compact.events.length < 400);
       const desk = engine.view(compact.state), choice = barrierSeasonChoice(compact,desk);
       const before = originalEngine.view(previous.state);
-      assert.deepEqual(before.actions.map(a=>[a.id,a.label]),desk.actions.map(a=>[a.id,a.label]));
+      // The current game also lets the human close an unfinished table on their turn.
+      const expectedOptions = before.actions.map(a=>[a.id,a.label]);
+      if (desk.players[desk.current].role === 'human') expectedOptions.push(['end-season','提前结束本局']);
+      assert.deepEqual(desk.actions.map(a=>[a.id,a.label]),expectedOptions);
       assert.deepEqual(barrierSeasonChoice(previous,before),choice);
       await playStep(previous,before,choice);
       await playStep(compact,desk,choice);

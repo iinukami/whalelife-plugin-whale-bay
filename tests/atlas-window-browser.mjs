@@ -42,7 +42,7 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
           version++;
         }
         return route.fulfill({json:{games:[{id:gameId}],history:[],busy:false,hearing:false,
-          active:{gameId,id:'atlas-'+state.mapId,view:view(state),roles:['human'],finished:false,version,events}}});
+          active:{gameId,id:'atlas-'+state.mapId,view:view(state),roles:['human'],finished:state.phase==='finished',version,events}}});
       }
       let file = path.startsWith(base) ? path.slice(base.length) : '';
       if (file === 'preview.json') return route.fulfill({json:{...view(state),startingCash:320}});
@@ -80,6 +80,11 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     const dlg = page.locator('#desk-dialog');
     await dlg.locator('#chat-input').waitFor();
     assert.equal(await dlg.evaluate(el => el.matches(':modal')),false);
+    const ledger = dlg.getByRole('table',{name:/店主账本/});
+    await dlg.getByRole('button',{name:'查资料'}).click();
+    assert.deepEqual(await ledger.locator('thead th').allTextContents(),['店主','店数','现金','店产','净资产']);
+    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','1','320','55','375']);
+    await dlg.getByRole('button',{name:'回到桌聊'}).click();
     const rect = await dlg.boundingBox();
     const hud = await page.locator('#my-desk').boundingBox();
     assert.ok(hud && hud.y < 80 && hud.y + hud.height < rect.y, '全屏桌况在信息窗上方');
@@ -93,6 +98,7 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await dlg.locator('#chat-input').fill('沿港看看');
     await dlg.locator('.wb-info-size').click();
     assert.ok(await dlg.evaluate(el => el.matches(':modal')));
+    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','1','320','55','375']);
     assert.equal(await dlg.locator('#chat-input').inputValue(),'沿港看看');
     await dlg.locator('.wb-desk-tabs').getByRole('button',{name:'地产与地点'}).click();
     await dlg.locator('.wb-desk-link').filter({hasText:'船票小亭'}).click();
@@ -176,6 +182,25 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await page.waitForFunction(() => !document.querySelector('.wb-route-end'));
     assert.ok(commands.some(c => c.action==='ferry'));
     assert.equal(state.players[0].position,expected);
+    // Two actions arrive in one update. Keep the player's one shop visible while
+    // walking, then show zero when the purchase spends the last coins.
+    load('harbor',0);
+    state.players[0].cash = 65;
+    await page.reload();
+    await page.locator('#chat-tools').click();
+    await page.evaluate(() => {
+      document.addEventListener('whale-bay:step', e => {
+        if (e.detail.phase === 'step') window.walkingShopCount = document.querySelector('.wb-desk-ledger tbody td').textContent;
+      });
+    });
+    for (const action of ['use-compass-2','buy']) {
+      const next = act(state,action);
+      state = next.state; version++;
+      events.push({kind:'action',seat:0,round:state.round,text:next.events.join(' '),at:new Date().toISOString()});
+    }
+    await ledger.locator('tbody td').first().filter({hasText:/^0$/}).waitFor();
+    assert.equal(await page.evaluate(() => window.walkingShopCount),'1','走棋时只展示已播放的产权');
+    assert.deepEqual(await ledger.locator('tbody tr').first().locator('th,td').allTextContents(),['你','0','0','0','0']);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

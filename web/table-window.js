@@ -120,14 +120,15 @@ export function attachTableWindow(dialog, locate) {
       children.push(line);
     }
     if (panel === '局势') {
-      children.push(node('h3',(!frame && match.finished) ? '本桌已结算' : who.name+'的回合'));
+      const turnTitle = !frame && view.farewell ? who.name+'的桌边发言' : who.name+'的回合';
+      children.push(node('h3',(!frame && match.finished) ? '本桌已结算' : turnTitle));
       if (!frame) children.push(node('p',view.message || ''));
       if (plots[who.position]) row(placeLink(plots[who.position]),'当前地点');
       children.push(node('h3','店主账本'));
       const ledger = node('table',null,'wb-desk-ledger');
-      ledger.setAttribute('aria-label','店主账本，单位贝币');
+      ledger.setAttribute('aria-label','店主账本，金额单位为贝币');
       const header = ledger.createTHead().insertRow();
-      for (const label of ['店主','现金','店产','净资产']) header.append(node('th',label));
+      for (const label of ['店主','店数','现金','店产','净资产']) header.append(node('th',label));
       const body = ledger.createTBody();
       for (const player of rows) {
         const line = body.insertRow();
@@ -138,7 +139,7 @@ export function attachTableWindow(dialog, locate) {
           property = owned.every(t => Number.isFinite(t.buyoutPrice)) && !view.items?.some(i => i.id === 'wind')
             ? owned.reduce((sum,t) => sum + t.buyoutPrice / 2, 0) : null;
         }
-        line.append(node('th',player.name),node('td',player.cash),node('td',property ?? '—'),
+        line.append(node('th',player.name),node('td',owned.length),node('td',player.cash),node('td',property ?? '—'),
           node('td',property == null ? '—' : player.cash + property));
       }
       children.push(ledger);

@@ -13,7 +13,7 @@ export const gameId = 'whale-bay-shops';
 export const table = '/plugins/games/' + gameId + '/table';
 export const api = '/plugins/games/api';
 
-export async function withIsolatedHost(run) {
+export async function withIsolatedHost(run, {packagePath} = {}) {
   assert.ok(process.env.WHALELIFE_HOST && process.env.WHALELIFE_GAMES,
     '设置 WHALELIFE_HOST 和 WHALELIFE_GAMES，分别指向独立的宿主及游戏平台源码目录');
   const host = pathToFileURL(resolve(process.env.WHALELIFE_HOST, 'core/index.ts'));
@@ -31,7 +31,7 @@ export async function withIsolatedHost(run) {
     for (const name of ['index.ts','plugin.yaml','src','web']) {
       await cp(join(process.env.WHALELIFE_GAMES, name), join(parent, name), {recursive:true});
     }
-    const pkg = await readFile(join(repo, 'dist', gameId + '-' + version + '.wlpkg.gz'));
+    const pkg = await readFile(packagePath ?? join(repo, 'dist', gameId + '-' + version + '.wlpkg.gz'));
     const sha256 = createHash('sha256').update(pkg).digest('hex');
     const cache = join(root, '.artifacts/official-packages');
     await mkdir(cache, {recursive:true});
@@ -67,7 +67,7 @@ export async function withIsolatedHost(run) {
       assert.equal(response.status, 200, JSON.stringify(result));
       return result;
     };
-    await run({app, root, origin, request, json});
+    return await run({app, root, origin, request, json});
   } finally {
     try { await app?.close(); }
     finally {

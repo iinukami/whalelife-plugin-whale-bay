@@ -197,6 +197,9 @@ test('等待真实局后记录时，重开只接续一次；留桌或切会话�
     app.llm.chat = async request => {
       const decision = readModelTable(request.messages);
       if (!decision) return requestModelTable();
+      if (decision.mode === 'turn' && decision.view.actions[0]?.id === 'farewell') {
+        return {text:JSON.stringify({action:'farewell',say:'码头再见。'}), usage:{}, toolCalls:[]};
+      }
       assert.equal(decision.mode, 'reflection');
       await gate.promise;
       return {text:JSON.stringify({reflection}), usage:{}, toolCalls:[]};
@@ -224,6 +227,9 @@ test('等待真实局后记录时，重开只接续一次；留桌或切会话�
       assert.equal(pending.id, active.id);
       assert.equal(pending.view.endReason, 'restart');
       assert.equal(pending.reflectionStatus, 'pending');
+      const goodbye = page.locator('#restart-farewell');
+      await goodbye.waitFor({state:'visible'});
+      assert.ok((await goodbye.textContent()).endsWith('：码头再见。'));
       return active.id;
     }
 
@@ -240,6 +246,7 @@ test('等待真实局后记录时，重开只接续一次；留桌或切会话�
       const first = (await json(api + '?id=' + encodeURIComponent(firstId))).match;
       assert.equal(first.reflectionStatus, 'saved');
       assert.equal(first.reflection, reflection);
+      assert.equal(first.events.filter(e => e.kind === 'chat' && e.seat === 1 && e.text === '码头再见。').length,1);
 
       await waitForReflection();
       await stay.click();
