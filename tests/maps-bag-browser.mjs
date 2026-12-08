@@ -197,6 +197,7 @@ test('等待真实局后记录时，重开只接续一次；留桌或切会话�
     app.llm.chat = async request => {
       const decision = readModelTable(request.messages);
       if (!decision) return requestModelTable();
+      if (decision.结果) return {text:'码头再见。',usage:{},toolCalls:[]};
       if (decision.mode === 'turn' && decision.view.actions[0]?.id === 'farewell') {
         return {text:JSON.stringify({action:'farewell',say:'码头再见。'}), usage:{}, toolCalls:[]};
       }

@@ -18,6 +18,7 @@ test('结算后在原桌发言，由安装的父插件登记、回复并在刷�
     app.llm.chat = async req => {
       const result = readModelTable(req.messages);
       if (!result) return requestModelTable();
+      if (result.结果) return {text:'打烊了，下桌见！',usage:{},toolCalls:[]};
       const reply = result.mode === 'turn' ? {action:result.view.actions[0].id} : {say:answer};
       return {text:JSON.stringify(reply), usage:{}, toolCalls:[]};
     };

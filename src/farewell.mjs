@@ -25,8 +25,8 @@ function outcome(desk) {
   return result + '，' + (winners.length > 1 ? '并列第一的席号' : '胜者席号') + '为 ' + winners.join('、') + '。';
 }
 
-// Tables runs the speaking seat with its original persona and context policy, and
-// stores its optional "say" in this table's chat. Keep the actual next board intact.
+// The platform owns the invited persona and table chat. Keep the resolved board
+// intact while it gives the speaking seat a chance to respond.
 export function farewellTurns(setup) {
   return {
     newGame:setup.newGame, bot, modelActions, turnPlanSpec, resolveTurnPlan,
@@ -49,6 +49,19 @@ export function farewellTurns(setup) {
       const farewell = structuredClone(state.farewell);
       return {...desk, farewell, current:farewell.seat, round:farewell.round, finished:false,
         phase:'farewell', routeChoice:null, actions:[{id:'farewell',label:'结束桌边致意'}]};
+    },
+    speechTurn(desk, {seat}) {
+      const turn = desk.farewell;
+      if (!turn || turn.seat !== seat) return null;
+      const name = i => desk.players[i].name;
+      const result = {};
+      if (turn.eliminatedSeats.length) result.本步出局 = turn.eliminatedSeats.map(name);
+      if (turn.ending === 'finished') {
+        result.结局 = desk.players.every(p => p.eliminated) ? '全员出局，无人获胜' : '已结算';
+        result.最终排名 = desk.rankings.map(({seat,rank,worth}) => `${name(seat)} 第${rank}名，净资产${worth}贝币`);
+      } else if (turn.ending === 'restart') result.结局 = '玩家提前收桌，未判定胜负';
+      else result.结局 = '对局继续';
+      return {action:'farewell', result};
     },
     modelView(desk, options) {
       if (!desk.farewell) return modelView(desk,options);

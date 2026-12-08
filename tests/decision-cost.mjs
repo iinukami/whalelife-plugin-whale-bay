@@ -605,6 +605,10 @@ for (const [name, cash, unread] of [
       requests++;
       const board = readModelTable(messages);
       if (!board) return requestModelTable();
+      if (board.结果) {
+        farewells++;
+        return {text:'贝币花光啦，下次见。',usage:{},toolCalls:[]};
+      }
       if (board.view.phase === 'farewell') {
         farewells++;
         assert.deepEqual(board.view.actions.map(a => a.id),['farewell']);

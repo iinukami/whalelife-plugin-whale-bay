@@ -102,6 +102,12 @@ async function runSeason(botCount, pickAction, packagePath) {
         reads++;
         return requestModelTable();
       }
+      if (board.结果) {
+        assert.equal(req.tools?.length ?? 0,0);
+        assert.ok(!input.includes('今天散步看到了红顶灯塔。'));
+        farewells.push({round:board.轮数,inputTokens:tokens,chars:input.length});
+        return {text:'能和大家一起逛商街真好。',usage:{},toolCalls:[]};
+      }
       if (board.view.phase === 'farewell') {
         assert.deepEqual(board.view.actions.map(option => option.id),['farewell']);
         farewells.push({round:board.view.round,inputTokens:tokens,chars:input.length});

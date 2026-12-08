@@ -20,6 +20,8 @@ export function readModelTable(messages, {raw = false} = {}) {
   if (lines.at(-4) !== '【临时任务参考资料 · JSON 引用开始】' ||
       lines.at(-1) !== '【临时任务参考资料 · JSON 引用结束】') return null;
   const data = JSON.parse(lines.at(-2));
+  // A speech task carries the result and recent utterances directly; it has no game action menu.
+  if (data?.结果 && Array.isArray(data.最近桌聊)) return data;
   if (!data?.mode || !data.view || !Array.isArray(data.events)) return null;
   return raw ? data : decodeTable(data);
 }
