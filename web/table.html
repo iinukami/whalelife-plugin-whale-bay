@@ -20,6 +20,7 @@
       <nav class="utilities" aria-label="游戏工具">
         <button type="button" id="rules-button">玩法</button>
         <button type="button" id="history-button">对局记录</button>
+        <button type="button" id="restart-button" aria-haspopup="dialog" hidden>重新开局</button>
       </nav>
       <section id="my-desk" class="my-desk" aria-label="我的桌况" hidden>
         <strong id="my-round"></strong>
@@ -67,6 +68,7 @@
           <p class="introduction">从码头掷骰出发，挑一间小铺开张。回店扩建，让路过的客人成为你的生意。</p>
           <dl class="facts"><div><dt>棋盘</dt><dd id="site-count">—</dd></div><div><dt>赛程</dt><dd id="round-count">—</dd></div><div><dt>本钱</dt><dd id="starting-cash">—</dd></div></dl>
           <form id="start-form">
+            <p id="restart-note" class="restart-note" role="status" hidden></p>
             <label class="field"><span>地图关卡</span><select id="level-map"><option value="harbor">四区港湾</option><option value="island">环岛商路</option></select></label>
             <p class="level-description" id="level-description"></p>
             <label class="field"><span>赛程</span><select id="season-mode"><option value="classic">经典 · 18 轮</option><option value="custom">自定轮数</option><option value="survival">无限生存</option></select></label>
@@ -76,7 +78,11 @@
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
             <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale" aria-describedby="invite-cost"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
             <p id="invite-cost">鲸鲸做选择和聊天会使用当前会话的模型。机器人店主在本机走棋。</p>
-            <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
+            <p id="setup-error" class="message" role="alert" hidden></p>
+            <div class="start-actions">
+              <button id="cancel-start" class="secondary" type="button" hidden>取消</button>
+              <button id="start" class="primary start-button" type="submit" disabled><span>开一桌</span><span aria-hidden="true">→</span></button>
+            </div>
           </form>
           <p id="occupied" class="message" hidden></p>
         </section>

@@ -17,6 +17,7 @@ const dialogBody = byId('dialog-body');
 const setup = byId('setup');
 const playing = byId('playing');
 const start = byId('start');
+const restartButton = byId('restart-button');
 const rollPrompt = byId('roll-prompt');
 const bagButton = byId('bag-open');
 const bots = byId('bot-count');
@@ -58,6 +59,8 @@ try {
   if (pendingSetup) fillSeason(pendingSetup);
 } catch { pendingSetup = null; }
 let dialogKind;
+let setupMatch;
+let queuedStart;
 let bagKey = '';
 let barrierTurn = null;
 let noteFilter = 'all';
@@ -94,6 +97,10 @@ function button(label, className, handler) {
 function notice(message) {
   textIfChanged(byId('notice'), message);
   byId('notice').hidden = !message;
+  if (dialogKind === 'setup') {
+    textIfChanged(byId('setup-error'), message);
+    byId('setup-error').hidden = !message;
+  }
   if (dialogKind === 'information') {
     textIfChanged(byId('info-error'), message);
     byId('info-error').hidden = !message;
@@ -118,7 +125,7 @@ async function json(url, command) {
   });
   const result = await fetch(url, options);
   const data = await result.json();
-  if (!result.ok) throw Error(data.error || '无法连接游戏桌');
+  if (!result.ok) throw Object.assign(Error(data.error || '无法连接游戏桌'), {status:result.status});
   return data;
 }
 
@@ -238,7 +245,11 @@ function installWindow() {
 
 function updateSetup() {
   const info = gameInfo();
-  const recover = recoverSetup(ownMatch());
+  const match = ownMatch();
+  const recover = recoverSetup(match);
+  const inDialog = dialog.open && dialogKind === 'setup' && setupMatch?.id === match?.id;
+  const replacing = inDialog && match && !match.finished;
+  const locked = busy || Boolean(queuedStart);
   const limits = info?.seating?.botCount;
   const blocked = state?.active && !fullySettled(state.active) && state.active.gameId !== gameId;
   const key = JSON.stringify(limits);
@@ -253,23 +264,59 @@ function updateSetup() {
     invite.checked = ownMatch().view.players.some(player => player.role === 'whale');
     bots.value = String(ownMatch().view.players.filter(player => player.role === 'bot').length);
   }
-  bots.disabled = busy || recover || !limits;
-  invite.disabled = busy || recover || !info;
-  mapSelect.disabled = seasonMode.disabled = busy;
+  bots.disabled = locked || recover || !limits;
+  invite.disabled = locked || recover || !info;
+  mapSelect.disabled = seasonMode.disabled = locked;
   const custom = seasonMode.value === 'custom', survival = seasonMode.value === 'survival';
   byId('rounds-field').hidden = !custom;
-  customRounds.disabled = !custom || busy;
+  customRounds.disabled = !custom || locked;
   byId('survival-info').hidden = !survival;
   const map = preview?.maps?.[mapSelect.value];
   if (map) textIfChanged(byId('level-description'), map.routes.map(r => (r.parity ? '奇数轮' : '偶数轮') +
     '从' + preview.board[r.from].name + '可经' + r.name + '到' + preview.board[r.to].name + '，' + r.fare + ' 贝币').join('。') + '。');
   const limit = selectedLimit();
   textIfChanged(byId('round-count'), survival ? '不限轮' : Number.isSafeInteger(limit) && limit > 0 ? limit + ' 轮' : '待填写');
-  textIfChanged(start.firstElementChild, recover ? '确认本桌设置' : '开一桌');
+  const reason = replacing ? restartUnavailable(match) : '';
+  let hint = '';
+  if (replacing) hint = reason || '确认后将结束本局（' + roundLabel(match.view) + '）。棋盘和桌聊会保存在对局记录中。' +
+    (match.keepReflection ? '新局会在大厅的局后记录保存完毕后开始。' : '');
+  if (inDialog && match?.finished && !fullySettled(match)) hint = state.error || '正在按大厅设置保存局后记录，完成后可以开新局。';
+  if (queuedStart) hint = '本局已收桌，等局后记录保存完毕就开新局。';
+  textIfChanged(byId('restart-note'), hint);
+  byId('restart-note').hidden = !hint;
+  byId('cancel-start').hidden = !inDialog;
+  byId('cancel-start').disabled = busy;
+  textIfChanged(byId('cancel-start'), queuedStart ? '留在本桌' : '取消');
+  textIfChanged(start.firstElementChild, recover ? '确认本桌设置' : replacing ? '结束本局并开新局' : '开一桌');
   byId('occupied').hidden = !blocked && Boolean(info || !state);
   byId('occupied').textContent = blocked ? '当前桌由《' + state.active.title + '》占用。' : !info ? '游戏暂未启用。' : '';
-  start.disabled = busy || !info || Boolean(state?.busy || blocked || (state?.active && !fullySettled(state.active) && !recover)) ||
+  start.disabled = locked || !info || Boolean(state?.busy || blocked || (replacing ? reason : state?.active && !fullySettled(state.active) && !recover)) ||
     (survival ? !invite.checked && Number(bots.value) === 0 : !Number.isSafeInteger(limit) || limit < 1);
+}
+
+function restartUnavailable(match) {
+  if (match.view.players[match.view.current]?.role !== 'human') return '轮到你行动时可以重新开局。';
+  if (!match.view.actions.some(choice => choice.id === 'end-season')) return '这桌沿用旧版操作。先完成眼前这一步，轮到你时即可重新开局。';
+  if (setupMatch.version !== match.version) return '棋盘已有新进展，请关闭后再点「重新开局」。';
+  if (movingMatchId === match.id || resumeQuietly || state.busy) return '等当前行动完成后就可以重开。';
+  return '';
+}
+
+function openNewGame() {
+  const match = ownMatch();
+  if (!match || busy || separateWindow || playing.hidden) return;
+  dialogKind = 'setup';
+  setupMatch = {id:match.id, version:match.version};
+  showDialog('重新开局');
+  dialogBody.append(byId('start-form'));
+  notice('');
+  fillSeason({mapId:match.view.mapId ?? 'harbor', roundLimit:match.view.rounds});
+  updateSetup();
+  invite.checked = match.view.players.some(player => player.role === 'whale');
+  bots.value = String(match.view.players.filter(player => player.role === 'bot').length);
+  botChoice = true;
+  updateSetup();
+  mapSelect.focus({preventScroll:true});
 }
 
 function selectedLimit() {
@@ -462,7 +509,7 @@ function renderActions(match) {
     for (const [i, choice] of view.actions.entries()) {
       if (choice.id === 'roll' || choice.id.startsWith('use-') || choice.id.startsWith('place-barrier-') ||
           (choice.id.startsWith('stock-') && view.phase !== 'market')) continue;
-      if (choice.id.startsWith('configure-')) continue;
+      if (choice.id.startsWith('configure-') || choice.id === 'end-season') continue;
       const label = choice.id === 'buyout' && hasRetiredDice(match) ? '查看新收购价' : choice.label;
       const control = button(label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
@@ -495,13 +542,7 @@ function renderActions(match) {
     });
     settlement.append(result);
     if (fullySettled(match)) {
-      const again = button('再开一桌', 'primary', () => {
-        dialogKind = 'setup';
-        showDialog('再开一桌');
-        dialogBody.append(byId('start-form'));
-        updateSetup();
-        pawnPickerRoot.querySelector('[data-pawn-role="human"]')?.focus({preventScroll:true});
-      });
+      const again = button('再开一桌', 'primary', openNewGame);
       again.disabled = busy || state.busy;
       settlement.append(again);
     } else settlement.append(element('p', '正在处理本局的会话记录。', 'message'));
@@ -556,12 +597,12 @@ function presentTurn(match) {
   textIfChanged(byId('turn-round'), roundLabel(view) + (view.phase === 'event' ? '　·　港湾事件' : ''));
   const mine = match.roles?.[view.current] === 'human' || (!match.roles && view.current === 0);
   const phases = { roll:'轮到你了', route:'选择路线', buy:'要开这家店吗？', buyout:'要收购这家店吗？', upgrade:'要扩建店铺吗？', market:'要在集市补货吗？', event:view.lastEvent?.title || '街头抉择' };
-  textIfChanged(byId('turn-label'), match.finished ? '本季打烊' : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
+  textIfChanged(byId('turn-label'), match.finished ? (view.endReason === 'restart' ? '本局提前收桌' : '本季打烊') : mine ? phases[view.phase] || '轮到你了' : current.name + '的回合');
   let summary = view.phase === 'event' && view.lastEvent?.body ? view.lastEvent.body : view.message || '';
   if (view.phase === 'buyout' && hasRetiredDice(match)) {
     summary = '这桌保存的是旧报价。店租已结清，查看新报价后可决定是否收购。';
   }
-  if (match.finished && view.players.length > 1 && view.players.filter(player => !player.eliminated).length > 1) {
+  if (match.finished && view.endReason !== 'restart' && view.players.length > 1 && view.players.filter(player => !player.eliminated).length > 1) {
     const winners = view.rankings.filter(entry => entry.rank === 1).map(entry => view.players[entry.seat].name);
     if (winners.length) summary = winners.join('、') + (winners.length > 1 ? '并列第一' : '获得第一名') +
       '，净资产 ' + view.rankings[0].worth + ' 贝币。';
@@ -615,6 +656,7 @@ gameBoard.addEventListener('whale-bay:step', event => {
 function render() {
   const match = ownMatch();
   if (match?.id !== lastMatchId) {
+    queuedStart = null;
     popups.clear();
     callHistory = createCallHistory();
     archiveRequested = false;
@@ -627,7 +669,9 @@ function render() {
     chatInput.value = '';
     resetNotes('all');
   }
-  if (match && !recoverSetup(match)) renderGame(match);
+  const showBoard = match && !recoverSetup(match);
+  restartButton.hidden = !showBoard;
+  if (showBoard) renderGame(match);
   else showSetup();
   if (dialog.open && dialogKind === 'setup') updateSetup();
   if (dialog.open && dialogKind === 'bag') renderBag();
@@ -650,6 +694,7 @@ async function refresh() {
     resumeQuietly = false;
   }
   render();
+  continueRestart();
   if (match && previous?.id === match.id && !document.hidden && !separateWindow && !playing.hidden) {
     for (let i = previous.events.length; i < match.events.length; i++) {
       if (match.events[i].kind === 'chat') popups.say(match, match.events[i]);
@@ -692,7 +737,11 @@ async function send(command, settings) {
     }
     ok = true;
     if ((command.op === 'start' || command.op === 'confirmSetup') && dialog.open) dialog.close();
-  } catch (error) { notice(error.message); }
+  } catch (error) {
+    // A rejected start cannot claim a different window's newly opened table.
+    if (command.op === 'start' && error.status >= 400 && error.status < 500 && !pendingSetup?.id) savePending(null);
+    notice(error.message);
+  }
   finally {
     busy = false;
     try { await refresh(); } catch (error) { notice(error.message); render(); }
@@ -913,7 +962,11 @@ function updateNotes(match) {
   if (rows.childElementCount) {
     notes.querySelector('.notes-empty')?.remove();
     notes.append(rows);
-    if (followNotes) notes.scrollTop = notes.scrollHeight;
+    if (followNotes) {
+      notes.scrollTop = notes.scrollHeight;
+      // A reader can scroll back before the browser delivers this scroll event.
+      lastReadTop = notes.scrollTop;
+    }
   } else if (!notes.childElementCount) {
     const empty = { all:'这桌还没有消息。', chat:'还没有人发言。', activity:'还没有对局动态。' };
     notes.append(element('li', empty[noteFilter], 'notes-empty'));
@@ -955,6 +1008,9 @@ function releaseInformation() {
 dialog.addEventListener('close', () => {
   // Native close is queued. A modal-to-floating switch has already reopened this very window.
   if (dialog.open) return;
+  queuedStart = null;
+  setupMatch = null;
+  byId('setup-error').hidden = true;
   if (dialogBody.contains(chatPanel)) releaseInformation();
   if (dialogBody.contains(pawnPickerRoot) && !byId('start-form').contains(pawnPickerRoot)) {
     byId('pawn-setup').append(pawnPickerRoot);
@@ -995,6 +1051,8 @@ bagButton.addEventListener('click', () => {
   renderBag();
 });
 byId('history-button').addEventListener('click', showHistory);
+restartButton.addEventListener('click', openNewGame);
+byId('cancel-start').addEventListener('click', () => dialog.close());
 byId('change-pawns').addEventListener('click', () => {
   const match = ownMatch();
   if (!match) return;
@@ -1019,7 +1077,31 @@ bots.addEventListener('change', () => { botChoice = true; updateSetup(); });
 for (const field of [mapSelect, seasonMode, customRounds]) field.addEventListener('input', () => {
   if (playing.hidden) showSetup(); else updateSetup();
 });
-byId('start-form').addEventListener('submit', e => {
+function startTable(seating, settings) {
+  const customize = settings.mapId !== 'harbor' || settings.roundLimit !== 18;
+  savePending(customize ? {...settings, previous:state.active?.id ?? null, at:Date.now()} : null);
+  return send({op:'start', gameId, seating}, customize ? settings : null);
+}
+
+function continueRestart() {
+  if (!queuedStart || busy) return;
+  const match = ownMatch();
+  if (!dialog.open || dialogKind !== 'setup' || match?.id !== queuedStart.id) { queuedStart = null; return; }
+  if (!match.finished || state.busy) return;
+  if (!fullySettled(match)) {
+    if (state.error) {
+      queuedStart = null;
+      notice('本局已收桌。请关闭设置，在原桌处理局后记录后再开一局。');
+      updateSetup();
+    }
+    return;
+  }
+  const {seating, settings} = queuedStart;
+  queuedStart = null;
+  void startTable(seating, settings);
+}
+
+byId('start-form').addEventListener('submit', async e => {
   e.preventDefault();
   if (start.disabled) return;
   const settings = {mapId:mapSelect.value, roundLimit:selectedLimit()};
@@ -1028,9 +1110,22 @@ byId('start-form').addEventListener('submit', e => {
     void send({op:'confirmSetup', id:match.id}, settings);
     return;
   }
-  const customize = settings.mapId !== 'harbor' || settings.roundLimit !== 18;
-  savePending(customize ? {...settings, previous:state.active?.id ?? null, at:Date.now()} : null);
-  void send({ op:'start', gameId, seating:{ inviteWhale:invite.checked, botCount:Number(bots.value) } }, customize ? settings : null);
+  const seating = {inviteWhale:invite.checked, botCount:Number(bots.value)};
+  if (dialog.open && dialogKind === 'setup') {
+    if (!match || match.id !== setupMatch?.id) return;
+    if (!match.finished) {
+      if (restartUnavailable(match)) return;
+      const source = setupMatch;
+      const ended = await send({op:'action', id:match.id, version:source.version, action:'end-season'});
+      if (ended && dialog.open && dialogKind === 'setup' && setupMatch === source && ownMatch()?.id === match.id) {
+        queuedStart = {id:match.id, seating, settings};
+        updateSetup();
+        continueRestart();
+      }
+      return;
+    }
+  }
+  void startTable(seating, settings);
 });
 
 async function poll() {

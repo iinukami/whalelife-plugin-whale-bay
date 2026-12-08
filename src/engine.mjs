@@ -351,6 +351,15 @@ function eventOptions(state) {
 }
 
 function legalActions(state) {
+  const actions = turnActions(state);
+  const player = state.players[state.current];
+  if (state.phase !== 'finished' && player.role === 'human' && !player.eliminated) {
+    actions.push({id:'end-season', label:'提前结束本局'});
+  }
+  return actions;
+}
+
+function turnActions(state) {
   if (state.phase === 'finished') return [];
   const player = state.players[state.current];
   if (state.phase === 'roll') return rollActions(state);
@@ -412,6 +421,7 @@ export function view(state) {
     rules: `开局各有一枚遥控骰。每轮掷两颗骰子，或消耗一枚遥控骰自选走 1 至 6 格。实际落在集市可在领完收入后用 24 贝币买一枚遥控骰。${routes.map(r => (r.parity ? '奇数轮' : '偶数轮') + board[r.from].name + '开通' + r.name).join('，')}。经过岔口还有余步可付费抄近道。空铺可开店，自家店可扩至三级。落到对手地块时，与它沿街相邻且同属一人的店一次合收店租，当场转给业主，现金不足免收余款。沿街跨过事件、集市和码头也能连铺，遇到空铺或别人的店才断开。同街四家全属一人时，一级店的单店租金翻倍，再计入合计。付租后可按踩中这一家店开店及已付扩建总价的 2 倍收购，款归原主，等级保留。实际经过码头另领 ${basePierIncome} 贝币加每级店铺 ${pierIncomePerLevel} 贝币，到集市另领出摊收入。现金扣到零立即出局，名下全部店铺恢复为空地。多人仅剩一位即胜，单人出局即结束。${roundLimit(state) === null ? '不限轮数，最后留在场上的店主获胜。' : '第 ' + roundLimit(state) + ' 轮按现金加店铺原价与扩建投入结算。'}`
       + (players.length === 1 ? `单人目标是净资产达到 ${soloTarget} 贝币。` : roundLimit(state) === null ? '' : '多人按净资产排名，同额并列。'),
     rounds:roundLimit(state), phase: state.phase, finished: state.phase === 'finished', actions: legalActions(state),
+    ...(state.endReason === 'restart' && {endReason:'restart'}),
     dice: [...state.dice], diceSeat: state.diceSeat, lastLanding: state.lastLanding, message: state.message,
     routes: routes.map(route => ({ ...route, open: state.round % 2 === route.parity })),
     routeChoice: options ? { routeId: options.route.id, remaining: state.remaining,
@@ -722,6 +732,7 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
   if (chains.length) summary.连铺 = { 字段:'[沿街同主店格号,踩任一店应付合计]，公共格不收租也不断开连铺', 街段:chains };
 
   if (settled) {
+    if (publicView.endReason === 'restart') summary.结束原因 = '玩家提前结束了本局，未判定胜负。';
     summary.最终持铺 = tiles.filter(tile => tile.owner != null)
       .map(tile => ({ 格:tile.id, 店:tile.name, 席:tile.owner, 级:tile.level }));
     return summary;
@@ -1321,6 +1332,11 @@ export function act(previous, actionId) {
   const tile = board[state.players[state.current].position];
   const events = [];
   const frame = { seq: (state.seq ?? 0) + 1, seat: state.current, round: state.round };
+  if (actionId === 'end-season') {
+    state.phase = 'finished';
+    state.endReason = 'restart';
+    return recordAction(state, frame, ['玩家提前结束了本局，未判定胜负。']);
+  }
   const actor = state.players[state.current];
   if (noted) {
     const [baseAction, note] = actionId.split('@');
@@ -1349,6 +1365,10 @@ export function act(previous, actionId) {
   const cashChanges = state.players.map((p, seat) => ({ seat, delta: p.cash - previous.players[seat].cash }))
     .filter(change => change.delta !== 0);
   if (cashChanges.length) frame.cashChanges = cashChanges;
+  return recordAction(state, frame, events);
+}
+
+function recordAction(state, frame, events) {
   state.seq = frame.seq;
   state.trail = [...(state.trail ?? []).slice(-15), frame];
   state.message = events.join(' ');
@@ -1400,7 +1420,7 @@ function botTrap(state) {
 
 export function bot(state) {
   checkRules(state);
-  const options = legalActions(state);
+  const options = turnActions(state);
   if (!options.length) throw Error('棋局已经结束。');
   if (options.length === 1) return options[0].id;
   const player = state.players[state.current];

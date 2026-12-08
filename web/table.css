@@ -132,6 +132,9 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .facts dt { font-size: 12px; color: var(--muted) }
 .facts dd { margin: 0; font-weight: 700; font-size: 14px }
 #start-form { display: grid; gap: 13px }
+.start-actions { display:flex; gap:10px }
+.start-actions .secondary { flex:none }
+.restart-note { margin:0; padding:8px 12px; background:#f2ead7; border-left:3px solid #be9153; color:#574733 }
 .field,.invite { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 14px }
 .field select,.field input[type=number] { color: var(--ink); border: 1px solid #a8b1a0; border-radius: 5px; padding: 5px 7px; min-height: 34px; background: #fffdf5 }
 .field input[type=number] { width: 9em }

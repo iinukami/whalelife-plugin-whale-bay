@@ -33,7 +33,7 @@ test('只有受邀的鲸鲸入座，各桌各自保存，公开局面不携带�
   assert.equal(view(first).board.length, 24);
   assert.equal(view(first).soloTarget, null);
   assert.equal(JSON.stringify(view(first)).includes('"seed"'), false);
-  assert.deepEqual(ids(first), ['roll', ...[1,2,3,4,5,6].map(n => 'use-compass-' + n)]);
+  assert.deepEqual(ids(first), ['roll', ...[1,2,3,4,5,6].map(n => 'use-compass-' + n), 'end-season']);
   assert.doesNotThrow(() => JSON.stringify(first));
   assert.throws(() => newGame({ inviteWhale: 'yes' }), /开桌人数无效/);
   assert.throws(() => newGame({ botCount: 5 }), /开桌人数无效/);
@@ -49,7 +49,7 @@ test('购铺、拒买与回店扩建，购买成本计入净资产，扩建封�
   state.players[0].cash = 999;
   const tile = board[16];
   const offer = landOn(state, tile.id).state;
-  assert.deepEqual(ids(offer), ['buy', 'pass']);
+  assert.deepEqual(ids(offer), ['buy', 'pass', 'end-season']);
   assert.throws(() => act(offer, 'upgrade'), /不可用/);
   assert.throws(() => act(offer, { id: 'buy' }), /不可用/);
   assert.deepEqual(act(offer, 'pass').state.shops[tile.id], null);
@@ -63,7 +63,7 @@ test('购铺、拒买与回店扩建，购买成本计入净资产，扩建封�
   for (const expectedLevel of [2, 3]) {
     state.current = 0;
     state = landOn(state, tile.id).state;
-    assert.deepEqual(ids(state), ['upgrade', 'pass']);
+    assert.deepEqual(ids(state), ['upgrade', 'pass', 'end-season']);
     const cash = state.players[0].cash;
     const cost = view(state).board[tile.id].upgradeCost;
     state = act(state, 'upgrade').state;
@@ -146,7 +146,7 @@ test('岔口展示两个可计算的落点，步数守恒，桥上跨过码头�
   assert.equal(atFork.current, 0);
   assert.equal(atFork.phase, 'route');
   assert.equal(atFork.players[0].cash, startingCash);
-  assert.deepEqual(ids(atFork), ['street', 'bridge']);
+  assert.deepEqual(ids(atFork), ['street', 'bridge', 'end-season']);
   assert.deepEqual(view(atFork).routeChoice, { routeId:'bridge', streetTo:2, shortcutTo:11, remaining:8 });
   assert.deepEqual(view(atFork).lastMove, {seq:1, seat:0, from:17, path:[18], kind:'roll', roll:true, dice:atFork.dice});
   assert.throws(() => act(atFork, 'ferry'), /不可用/);
@@ -172,7 +172,7 @@ test('岔口展示两个可计算的落点，步数守恒，桥上跨过码头�
   state.players[0].position = 6;
   const ferry = act(state, 'roll').state;
   assert.deepEqual(view(ferry).lastMove.path, []);
-  assert.deepEqual(ids(ferry), ['street','ferry']);
+  assert.deepEqual(ids(ferry), ['street','ferry','end-season']);
   const tookFerry = act(ferry, 'ferry').state;
   assert.equal(view(tookFerry).lastMove.path[0], 15);
   assert.equal(view(tookFerry).lastMove.path.length, 9);
@@ -189,7 +189,7 @@ test('港湾委托等待本人选择，额外收益在真正抵达市集或码�
     assert.equal(offer.current, 0);
     assert.equal(offer.players[0][counter], undefined);
     assert.equal(view(offer).lastEvent.kind, 'choice');
-    assert.deepEqual(ids(offer), ['collect','accept']);
+    assert.deepEqual(ids(offer), ['collect','accept','end-season']);
     const collected = act(offer, 'collect').state;
     assert.equal(collected.players[0][counter], undefined);
     assert.ok(collected.players[0].cash > offer.players[0].cash);
@@ -207,7 +207,7 @@ test('港湾委托等待本人选择，额外收益在真正抵达市集或码�
   }
   const cannotAfford = landOn(newGame(duel, choiceSeed), 3).state;
   cannotAfford.players[0].cash = 0;
-  assert.deepEqual(ids(cannotAfford), ['collect']);
+  assert.deepEqual(ids(cannotAfford), ['collect','end-season']);
   assert.throws(() => act(cannotAfford, 'accept'), /不可用/);
 });
 
@@ -322,7 +322,7 @@ test('同一业主的店跨公共格、跨码头合收，收购向原主交足�
   const land = act(state,'use-compass-2').state;
   assert.deepEqual(land.trail.at(-1).cashChanges, [{seat:0,delta:-fee},{seat:1,delta:fee}]);
   assert.equal(land.phase,'buyout');
-  assert.deepEqual(ids(land),['buyout','pass']);
+  assert.deepEqual(ids(land),['buyout','pass','end-season']);
   assert.deepEqual(land.shops[10],{owner:1,level:2});
   assert.deepEqual(act(land,'pass').state.shops,land.shops);
 
@@ -351,7 +351,7 @@ test('落到集市才可买一枚遥控骰，收入先结、买完换席，经�
   assert.throws(() => act(state,'use-wind'), /不可用/);
   const landed = act(state,'use-compass-6').state;
   assert.equal(landed.phase,'market');
-  assert.deepEqual(ids(landed),['stock-compass','stock-barrier','pass']);
+  assert.deepEqual(ids(landed),['stock-compass','stock-barrier','pass','end-season']);
   assert.equal(landed.players[0].cash,startingCash+18);
   assert.equal(landed.players[0].inventory.compass,0);
   const bought = act(landed,'stock-compass').state;
@@ -365,7 +365,7 @@ test('落到集市才可买一枚遥控骰，收入先结、买完换席，经�
   assert.deepEqual(passed.players[0],landed.players[0]);
   state.players[0].position = 5;
   const fork = act(state,'use-compass-2').state;
-  assert.deepEqual(ids(fork), ['street','ferry']);
+  assert.deepEqual(ids(fork), ['street','ferry','end-season']);
   assert.equal(act(fork,'street').state.phase, 'buy');
   assert.equal(fork.players[0].cash,startingCash);
   state.players[0].cash = 5;
@@ -389,7 +389,7 @@ test('旧桌回送的旧道具操作只更新行动列表，旧收购价必须�
     assert.equal(refreshed.players[0].cash,startingCash);
     assert.deepEqual(refreshed.players[0].inventory,{compass:0});
     assert.deepEqual(refreshed.trail[0],legacy.trail[0]);
-    assert.deepEqual(view(refreshed).actions,[{id:'roll',label:'掷骰子',forced:true}]);
+    assert.deepEqual(view(refreshed).actions,[{id:'roll',label:'掷骰子',forced:true},{id:'end-season',label:'提前结束本局'}]);
     assert.throws(() => act(refreshed,id),/不可用/);
   }
   legacy.phase = 'buyout';
@@ -402,7 +402,7 @@ test('旧桌回送的旧道具操作只更新行动列表，旧收购价必须�
   assert.equal(act(quote,'buyout').state.players[0].cash,startingCash-174);
   legacy.players[0].cash = 140;
   const unaffordable = act(legacy,'buyout').state;
-  assert.deepEqual(ids(unaffordable),['pass']);
+  assert.deepEqual(ids(unaffordable),['pass','end-season']);
   assert.equal(unaffordable.players[0].cash,140);
 });
 
@@ -492,7 +492,7 @@ test('集市采购、扩建、船费以及事件每次扣款到零都即时退�
   ferry.players[0].cash = 18;
   ferry.players[0].position = 6;
   const choice = act(ferry,'roll').state;
-  assert.deepEqual(ids(choice),['street','ferry']);
+  assert.deepEqual(ids(choice),['street','ferry','end-season']);
   assert.equal(bot(choice),'street');
   const broke = act(choice,'ferry').state;
   assert.equal(broke.phase,'finished');

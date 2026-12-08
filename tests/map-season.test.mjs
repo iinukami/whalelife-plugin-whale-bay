@@ -104,6 +104,67 @@ test('首个真人动作绑定单桌的设置，并发重试、过期和进入�
   assert.equal(view(setup.act(first,action).state).rounds,null);
 });
 
+test('真人可在任一步提前收桌，保留当时盘面并按原记录回放', () => {
+  const setup = tableSetup();
+  const opening = setup.newGame(duel);
+  const ready = newGame({...duel, roundLimit:null}, 4);
+  const fork = structuredClone(ready);
+  fork.players[0].position = 5;
+  const event = {...ready, phase:'event', eventId:'radio'};
+  const atShop = (owner) => {
+    const state = structuredClone(ready);
+    state.shops[1] = {owner,level:1};
+    return act(state,'use-compass-1').state;
+  };
+  const states = [opening, act(fork,'use-compass-2').state, event, act(ready,'use-compass-6').state,
+    act(ready,'use-compass-1').state, atShop(0), atShop(1)];
+  assert.deepEqual(states.map(s => s.phase), ['roll','route','event','market','buy','upgrade','buyout']);
+  for (const state of states) {
+    const original = structuredClone(state);
+    const before = view(state);
+    assert.ok(before.actions.some(action => action.id === 'end-season'));
+    const result = setup.act(state, 'end-season');
+    assert.deepEqual(state, original);
+    assert.deepEqual(result, setup.act(JSON.parse(JSON.stringify(original)), 'end-season'));
+    const after = view(result.state);
+    assert.equal(after.finished, true);
+    assert.equal(after.endReason, 'restart');
+    assert.deepEqual(after.actions, []);
+    assert.deepEqual(after.players, before.players);
+    assert.deepEqual(after.board, before.board);
+    assert.deepEqual(after.rankings, before.rankings);
+    assert.equal(after.round, before.round);
+    assert.equal(result.state.seed, state.seed);
+    assert.deepEqual(after.lastMove, before.lastMove);
+    assert.deepEqual(after.trail.at(-1), {seq:before.seq+1, seat:before.current, round:before.round});
+    assert.match(result.events.join(' '), /提前结束.*未判定胜负/);
+    assert.equal(result.state.setupKey, undefined);
+    assert.throws(() => setup.act(result.state,'end-season'), /不可用/);
+    assert.match(modelView(after,{seat:1, mode:'reflection', recentActionTexts:result.events}).结束原因, /未判定胜负/);
+    assert.deepEqual(view(JSON.parse(JSON.stringify(result.state))), after);
+  }
+});
+
+test('重开属于真人；旧桌结束时不改写资产或触发旧版迁移', () => {
+  const old = newGame({inviteWhale:true,botCount:1}, 6);
+  delete old.rulesVersion;
+  old.players[0].inventory = {wind:1,compass:1};
+  old.players[1].cash = 0;
+  old.shops[1] = {owner:1,level:2};
+  const ended = act(old,'end-season').state;
+  assert.deepEqual(ended.players, old.players);
+  assert.deepEqual(ended.shops, old.shops);
+  assert.equal(ended.endReason, 'restart');
+  for (const seat of [1,2]) {
+    const state = {...old,current:seat};
+    assert.ok(view(state).actions.every(a => !a.id.includes('end-season')));
+    assert.throws(() => act(state,'end-season'), /不可用/);
+  }
+  old.players[0].eliminated = true;
+  assert.ok(view(old).actions.every(a => a.id !== 'end-season'));
+  assert.throws(() => act(old, 'end-season'), /不可用/);
+});
+
 test('整圈同主的每家只收一次，空店、其他业主隔断；捷径不能建立连铺', () => {
   const state = newGame(duel,9);
   const all = view(state).board.filter(tile => tile.kind === 'shop').map(tile => tile.id);

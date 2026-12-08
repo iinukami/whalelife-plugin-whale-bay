@@ -1418,13 +1418,14 @@ export function renderBoard({ match, board, details, preview = false, live = boa
 
 export function renderRanking({ match, root }) {
   const { rankings, players } = match.view;
-  const heading = element('h3', 'wb-ledger-title', '净资产结算');
+  const endedEarly = match.view.endReason === 'restart';
+  const heading = element('h3', 'wb-ledger-title', endedEarly ? '提前收桌时的净资产' : '净资产结算');
   const list = element('ol', 'wb-ledger');
   (rankings || []).forEach((entry, i) => {
     const player = players[entry.seat];
     const row = element('li', 'wb-ledger-row');
     row.append(
-      element('span', 'wb-rank', '第 ' + (entry.rank ?? i + 1) + ' 名'),
+      element('span', 'wb-rank', endedEarly ? '席位 ' + (entry.seat + 1) : '第 ' + (entry.rank ?? i + 1) + ' 名'),
       pawn(match, entry.seat),
       element('strong', 'wb-ledger-name', player.name),
       element('strong', 'wb-ledger-worth', (entry.worth ?? entry.total) + ' 贝币'),

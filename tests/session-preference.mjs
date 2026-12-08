@@ -90,15 +90,22 @@ test('首次开桌和再开一桌都继承大厅的上下文设置，游戏只�
 
       await game.goto(origin + table);
       let solo = await startFromForm(false, hasArchiveModes ? 'full' : 'summary');
+      const sessionAtStart = (await json('/api/session/current')).id;
+      const restart = game.getByRole('button', {name:'重新开局', exact:true});
       for (let i = 0; !solo.finished; i++) {
         assert.ok(i < 75, '隔离单人桌应能结算');
         await json(api, {op:'action', id:solo.id, version:solo.version, action:solo.view.actions[0].id});
         solo = (await json(api)).active;
       }
       await game.reload();
-      await game.getByRole('button', {name:'再开一桌'}).click();
+      await game.getByRole('button', {name:'再开一桌'}).waitFor();
+      await restart.click();
       const second = await startFromForm(true, 'summary', tableAvailable ? 'table' : 'full');
       assert.notEqual(second.id, solo.id);
+      assert.equal((await json('/api/session/current')).id, sessionAtStart);
+      const archived = (await json(api + '?id=' + encodeURIComponent(solo.id))).match;
+      assert.ok(archived.finished);
+      assert.deepEqual(archived.events, solo.events);
       if (tableAvailable) {
         await setLobbyChoice(inputOption('full'));
         const {active, settings} = await json(api);
