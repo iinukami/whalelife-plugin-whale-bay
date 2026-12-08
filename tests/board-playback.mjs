@@ -269,106 +269,136 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
     } finally { await browser.close(); }
   }));
 
-test('全屏逐条展示鲸鲸的桌聊原话，长发言可在一张卡片上连续阅读', {timeout:55000}, () =>
+test('全屏发言默认显示全文，连续气泡上移并各自淡出', {timeout:75000}, () =>
   withIsolatedHost(async ({origin,json}) => {
     const state = newGame({inviteWhale:true,personaName:'蓝潮',botCount:1},6);
     state.round=4;
     state.current=1;
     state.players[1].position=5;
-    state.players[2].position=7;
-    state.shops[1]={owner:0,level:1};
     const snapshot = await json(api);
     const active = snapshot.active = {id:randomUUID(),gameId,roles:state.players.map(p=>p.role),
       view:view(state),version:1,events:[],finished:false};
-    const say = (seat,text) => {
-      active.events.push({kind:'chat',seq:active.events.length+1,round:4,at:new Date().toISOString(),seat,text});
-      return active.events.length;
-    };
+    function say(seat,text) {
+      const seq=active.events.length+1;
+      active.events.push({kind:'chat',seq,round:4,at:new Date().toISOString(),seat,text});
+      return seq;
+    }
     say(1,'刚才我去码头看了看。');
     const browser = await chromium.launch({headless:true,executablePath:process.env.WHALELIFE_CHROMIUM});
     try {
-      const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN',reducedMotion:'reduce'});
+      const context = await browser.newContext({viewport:{width:1440,height:900},locale:'zh-CN'});
       assert.ok((await context.request.post(origin+'/api/login',{data:{}})).ok());
       const page = await context.newPage();
       const errors=[];
       page.on('pageerror',e=>errors.push(e.message));
-      await page.clock.install();
       await page.route(origin+api,route=>route.fulfill({json:snapshot}));
       await page.goto(origin+table);
-      const notes=page.locator('#notes'), card=page.locator('.wb-speech-card');
+      const notes=page.locator('#notes'), cards=page.locator('.wb-speech-card');
       const map=page.locator('#game-board');
+      const speaking=seq=>page.locator(`.wb-speech-card[data-seq="${seq}"]`);
       await notes.getByText('刚才我去码头看了看。',{exact:true}).waitFor();
       const windowed='我先把摊子收一收。';
       say(1,windowed);
       await notes.getByText(windowed,{exact:true}).waitFor();
-      assert.equal(await card.count(),0);
+      assert.equal(await cards.count(),0);
       await map.locator('.wb-full-label').click();
       const dlg=page.locator('#desk-dialog.wb-floating');
       await dlg.waitFor();
-      assert.equal(await card.count(),0,'进入全屏不补播已经看过的话');
-      await dlg.locator('[data-filter=activity]').click();
-      const first='海图书局我先记下了。现在买完只剩十二枚贝币，留点钱，等下一圈再看看吧。';
-      const second='（从船舷边探头）'+'沿着港边这条街再走一圈，能遇到好多有意思的小店。'.repeat(12)+'\n\n  船票小亭的招牌上写着「<欢迎上船>」。🐳';
-      const last='那就码头见。';
+      assert.equal(await cards.count(),0,'进入全屏不补播已经看过的话');
+      const firstText='海图书局我先记下了。';
       say(0,'你看中哪家店了？');
-      const firstSeq=say(1,first);
-      // A turn with "say" is published as a chat immediately followed by its move.
-      const next=act(state,'use-compass-1');
+      const first=speaking(say(1,firstText));
+      // A turn may publish its spoken line and the action receipt in the same poll.
+      const next=act(state,'use-compass-2');
       active.view=view(next.state);
       active.version++;
       active.events.push({kind:'action',seq:active.events.length+1,round:4,seat:1,text:next.events.join(' '),at:new Date().toISOString()});
-      const secondSeq=say(1,second), lastSeq=say(1,last);
-      const speaking=seq=>page.locator(`.wb-speech-card[data-seq="${seq}"]`);
-      const firstCard=speaking(firstSeq);
-      await firstCard.waitFor();
-      assert.equal(await firstCard.locator('.wb-speech-text').innerText(),first);
-      assert.equal(await firstCard.locator('.wb-speech-author b').innerText(),'蓝潮');
-      const box=await firstCard.boundingBox();
-      assert.ok(box.width>=300);
-      assert.ok(await firstCard.locator('.wb-speech-text').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=20));
-      assert.ok(await firstCard.getByRole('button',{name:'读全文'}).isHidden());
+      await first.waitFor();
+      assert.equal(await first.locator('.wb-speech-text').innerText(),firstText);
+      assert.equal(await first.locator('.wb-speech-author b').innerText(),'蓝潮');
+      const room=await first.boundingBox();
+      assert.ok(await first.locator('.wb-speech-text').evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
+        el.scrollHeight<=el.clientHeight+1 && parseFloat(getComputedStyle(el).fontSize)>=18));
       for (const obstacle of [dlg,map.locator('.wb-camera-tools')]) {
         const b=await obstacle.boundingBox();
-        assert.ok(box.x+box.width<=b.x || b.x+b.width<=box.x || box.y+box.height<=b.y || b.y+b.height<=box.y);
+        assert.ok(room.x+room.width<=b.x+1 || b.x+b.width<=room.x+1 || room.y+room.height<=b.y+1 || b.y+b.height<=room.y+1,
+          '气泡避开聊天浮窗和缩放工具');
       }
+      const alpha=await first.evaluate(el=>{
+        const ctx=document.createElement('canvas').getContext('2d');
+        ctx.fillStyle=getComputedStyle(el).backgroundColor;
+        ctx.fillRect(0,0,1,1);
+        return ctx.getImageData(0,0,1,1).data[3]/255;
+      });
+      assert.ok(alpha>0 && alpha<1,'气泡底色保留透景效果');
+      await dlg.locator('#close-dialog').click();
+      await dlg.waitFor({state:'hidden'});
+      const bottomBefore=(await first.boundingBox()).y;
+      const movement=first.evaluate(el=>new Promise(resolve=>{
+        const deadline=performance.now()+5000, samples=[];
+        let arrival;
+        function frame(now) {
+          if (document.querySelectorAll('.wb-speech-card').length>=3) {
+            arrival ??= now;
+            samples.push(el.getBoundingClientRect().y);
+          }
+          if (now>=deadline || now-arrival>650) resolve(samples);
+          else requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }));
+      const second=speaking(say(1,'搭船回来还能赶上夜市。'));
+      const lastSeq=say(1,'那就码头见。');
+      const last=speaking(lastSeq);
+      await last.waitFor();
+      await page.waitForFunction(()=> {
+        const [a,b,c]=[...document.querySelectorAll('.wb-speech-card')].map(el=>el.getBoundingClientRect());
+        return a && b && c && a.bottom<=b.top+1 && b.bottom<=c.top+1;
+      });
+      const positions=await movement, topAfter=(await first.boundingBox()).y;
+      assert.ok(topAfter < bottomBefore-20,'新消息在底部出现，旧气泡上移');
+      assert.ok(positions.some(y=>y<bottomBefore-2 && y>topAfter+2),'上推过程中能看到旧气泡经过中间位置');
       if (process.env.WHALELIFE_SPEECH_PREVIEW) await page.screenshot({path:process.env.WHALELIFE_SPEECH_PREVIEW});
-      await dlg.locator('[data-filter=all]').click();
-      assert.equal(await notes.getByText(first,{exact:true}).count(),1);
-      async function passReadingTime(current) {
-        const duration=await current.evaluate(el=>parseFloat(el.style.getPropertyValue('--wb-popup-duration')));
-        assert.ok(duration>=6000);
-        await page.clock.fastForward(duration+1);
-      }
-      await passReadingTime(firstCard);
-      const long=speaking(secondSeq);
-      const words=long.locator('.wb-speech-text');
-      const read=long.getByRole('button',{name:'读全文'});
-      await read.waitFor();
-      assert.equal(await words.textContent(),second,'整段原话保留空格、换行、标点和表情');
+      await first.hover();
+      // Observe a genuine intermediate opacity on the way OUT, after the card is fully visible.
+      const opacity=await last.evaluateHandle(el=>el);
+      await page.waitForFunction(el=>Number(getComputedStyle(el).opacity)>.95,opacity);
+      await page.waitForFunction(el=>el.isConnected && Number(getComputedStyle(el).opacity)<.8,opacity,{timeout:25000});
+      await last.waitFor({state:'detached',timeout:10000});
+      await second.waitFor({state:'detached'});
+      assert.ok(await first.isVisible(),'鼠标停留只保留正在阅读的气泡');
+      await page.mouse.move(3,3);
+      await first.waitFor({state:'detached',timeout:25000});
+
+      const speech='（从船舷边探头）沿港边走一圈，看看附近的小店。\n我要先找到海图书局。\n再逛一逛灯塔街。\n  船票小亭的招牌上写着「<欢迎上船>」。🐳';
+      const medium=speaking(say(1,speech));
+      await medium.waitFor();
+      const words=medium.locator('.wb-speech-text');
+      assert.equal(await words.textContent(),speech);
+      assert.equal(await medium.getByRole('button',{name:'读全文'}).count(),0);
       assert.equal(await words.locator('.wb-speech-aside').innerText(),'（从船舷边探头）');
-      assert.ok(await words.evaluate(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)*3+1));
-      assert.equal(await long.locator('[data-page],.wb-speech-page').count(),0);
-      await long.hover();
-      await passReadingTime(long);
-      assert.ok(await long.isVisible(),'悬停阅读期间不会切换到下一条发言');
-      await read.focus();
-      await page.keyboard.press('Enter');
-      assert.equal(await long.locator('.wb-speech-read').getAttribute('aria-expanded'),'true');
-      assert.ok(await words.evaluate(el=>document.activeElement===el && el.scrollHeight>el.clientHeight));
+      assert.ok(await words.evaluate(el=>el.clientHeight>=3.8*parseFloat(getComputedStyle(el).lineHeight)
+        && el.scrollHeight<=el.clientHeight+1),'普通长消息自然换行，全文在一张卡内可见');
+      const oversize='出发前还要盘点沿街的店铺。\n'.repeat(80)+'清单最后是海图书局。';
+      const veryLong=speaking(say(1,oversize));
+      await veryLong.waitFor();
+      const longWords=veryLong.locator('.wb-speech-text');
+      assert.equal(await longWords.textContent(),oversize);
+      await page.setViewportSize({width:1220,height:780});
+      assert.ok(await medium.evaluate(el=>el.inert),'已移出棋盘的气泡不占用键盘焦点');
+      assert.equal(await longWords.evaluate(el=>el.tabIndex),0,'超长发言缩放后仍可用键盘阅读');
+      await longWords.focus();
       await page.keyboard.press('End');
-      await page.waitForFunction(()=>document.querySelector('.wb-speech-text')?.scrollTop>0);
-      await page.mouse.move(3,3);
-      await passReadingTime(long);
-      assert.equal(await words.textContent(),second);
-      await page.keyboard.press('Escape');
-      assert.equal(await long.locator('.wb-speech-read').getAttribute('aria-expanded'),'false');
-      await long.getByRole('button',{name:'关闭这条发言'}).click();
-      await page.mouse.move(3,3);
-      const final=speaking(lastSeq);
-      await final.waitFor();
-      assert.equal(await final.locator('.wb-speech-text').textContent(),last);
-      await passReadingTime(final);
-      assert.equal(await card.count(),0,'继续轮询和切换筛选均不重播');
+      await page.waitForFunction(el=>{
+        const range=document.createRange();
+        range.selectNodeContents(el);
+        const lastLine=[...range.getClientRects()].at(-1);
+        const viewport=el.getBoundingClientRect();
+        return lastLine.bottom<=viewport.bottom+1 && lastLine.top>=viewport.top-1;
+      },await longWords.elementHandle());
+      assert.equal(await notes.getByText(firstText,{exact:true}).count(),1);
+      await veryLong.getByRole('button',{name:'关闭这条发言'}).click();
+      await veryLong.waitFor({state:'detached'});
       await page.evaluate(()=>{
         Object.defineProperty(document,'hidden',{value:true,configurable:true});
         document.dispatchEvent(new Event('visibilitychange'));
@@ -376,14 +406,24 @@ test('全屏逐条展示鲸鲸的桌聊原话，长发言可在一张卡片上�
       const away='你去看别处的时候，潮水又涨了一点。';
       say(1,away);
       await page.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));});
-      await notes.getByText(away,{exact:true}).waitFor();
-      assert.equal(await card.count(),0,'回到页面只在记录里补齐旧消息');
+      await notes.getByText(away,{exact:true}).waitFor({state:'attached'});
+      assert.equal(await cards.count(),0,'回到页面只在记录里补齐旧消息');
       active.id=randomUUID();
       active.events=[];
       const existing='这桌之前已经聊过码头了。';
       say(1,existing);
       await notes.getByText(existing,{exact:true}).waitFor({state:'attached'});
-      assert.equal(await card.count(),0,'切桌后历史发言不会弹出');
+      assert.equal(await cards.count(),0,'切桌后历史发言不会弹出');
+      active.finished=true;
+      active.view={...active.view,finished:true,phase:'finished',actions:[]};
+      active.chat={canSendAfterFinish:true};
+      active.version++;
+      const goodbye='下次还想去船票小亭逛一圈。';
+      const afterGame=speaking(say(1,goodbye));
+      active.events.at(-1).phase='postgame';
+      await afterGame.waitFor();
+      assert.equal(await afterGame.locator('.wb-speech-text').textContent(),goodbye);
+      await notes.locator('.note-chat').filter({hasText:goodbye}).getByText('局后',{exact:true}).waitFor({state:'attached'});
       assert.deepEqual(errors,[]);
     } finally { await browser.close(); }
   }));

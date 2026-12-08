@@ -245,25 +245,31 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 .wb-call-line[data-mood=loss] em { color:#805636 }
 .wb-call-line[data-mood=alarm] em { color:#993f2c }
 .wb-call-rail {
-  position:fixed; z-index:12; width:clamp(380px,30vw,540px); max-width:calc(100vw - 24px); pointer-events:none;
+  position:fixed; z-index:12; width:clamp(360px,32vw,550px); max-width:calc(100vw - 24px);
+  max-height:var(--wb-bubble-height,calc(100dvh - 32px)); overflow:clip; overflow-clip-margin:3px;
+  display:flex; flex-direction:column; align-items:flex-end; justify-content:flex-end; gap:8px; pointer-events:none;
 }
 .wb-call-card {
-  padding:6px clamp(13px,1.1vw,21px); border:1px solid #9e9475; border-radius:14px 14px 4px 14px;
-  background:#fff9e9; box-shadow:0 4px 16px #18382c45; animation:wb-call-fade var(--wb-popup-duration,6s) both;
+  flex:none; width:fit-content; max-width:100%; min-width:min(100%,300px);
+  padding:8px clamp(12px,1vw,18px); color:#193d35;
+  background:rgb(255 249 229 / 79%); backdrop-filter:blur(6px);
+  border:1px solid rgb(102 103 76 / 47%); border-radius:15px 15px 5px 15px;
+  box-shadow:0 3px 12px rgb(24 54 43 / 17%);
+  animation:wb-call-fade var(--wb-popup-duration,6s) linear both;
 }
 .wb-call-card .wb-call-line {
-  display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; gap:clamp(7px,.7vw,13px);
+  display:grid; grid-template-columns:auto minmax(0,auto) minmax(0,1fr) auto; gap:clamp(7px,.7vw,13px);
   line-height:1.25;
 }
-.wb-call-card .wb-call-line + .wb-call-line { margin-top:2px; padding-top:2px; border-top:1px solid #d6ceba }
+.wb-call-card .wb-call-line + .wb-call-line { margin-top:4px; padding-top:4px; border-top:1px solid rgb(107 106 71 / 25%) }
 .wb-call-card .wb-call-line .harbour-pawn { width:clamp(28px,2.2vw,39px); height:auto; aspect-ratio:1 }
-.wb-call-card .wb-call-line b { font-size:clamp(16px,1.1vw,21px); font-weight:650; color:#344f44 }
-.wb-call-card .wb-call-line em { font-size:clamp(21px,1.45vw,28px); font-weight:700; white-space:nowrap }
+.wb-call-card .wb-call-line b { font-size:clamp(16px,1.1vw,21px); font-weight:650; color:#26473b; overflow-wrap:anywhere }
+.wb-call-card .wb-call-line em { font-size:clamp(21px,1.45vw,28px); font-weight:700; overflow-wrap:anywhere }
 .wb-call-card .wb-call-line small { color:#465a4e; font-size:clamp(14px,1vw,18px); font-variant-numeric:tabular-nums; white-space:nowrap }
 .wb-speech-card {
-  display:grid; gap:6px; padding:9px clamp(14px,1.2vw,21px) 12px; color:#1c3832; pointer-events:auto;
-  background:#fffcf2; border:1px solid #b4b59e; border-top:3px solid #47776d;
-  border-radius:12px 12px 4px 12px; box-shadow:0 3px 14px #15392e36;
+  display:grid; grid-template-rows:auto minmax(0,1fr); gap:4px; min-width:0;
+  max-height:var(--wb-bubble-height,calc(100dvh - 32px)); padding:8px clamp(13px,1.1vw,20px) 12px;
+  color:#18352f; background:rgb(255 252 241 / 78%); border-color:rgb(53 94 76 / 45%); pointer-events:auto;
 }
 .wb-speech-author {
   display:flex; align-items:center; gap:8px; min-width:0; color:#326052; line-height:1.2;
@@ -272,40 +278,26 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
   width:clamp(28px,2.2vw,36px); height:auto; aspect-ratio:1; flex:none;
 }
 .wb-speech-author b { flex:1; min-width:0; overflow-wrap:anywhere; font-size:clamp(16px,1.1vw,19px); font-weight:650 }
-.wb-speech-author button {
-  min-height:28px; padding:2px 6px; border:0; border-radius:5px; color:#3b6052; background:transparent;
-}
-.wb-speech-author button:hover { background:#e7eddf }
-.wb-speech-read { font-size:14px; white-space:nowrap }
-.wb-speech-read::after {
-  content:''; display:inline-block; width:6px; height:6px; margin:0 2px 3px 7px;
-  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
-}
-.wb-speech-read[aria-expanded=true]::after { transform:rotate(225deg); margin-bottom:0 }
-.wb-speech-dismiss { width:28px; font:22px/1 system-ui,sans-serif }
+.wb-speech-dismiss { width:28px; height:28px; padding:0; border:0; border-radius:50%; font:21px/1 system-ui,sans-serif; color:#466356; background:transparent }
+.wb-speech-dismiss:is(:hover,:focus-visible) { color:#163d32; background:rgb(37 78 60 / 10%) }
 .wb-speech-text {
-  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
-  min-width:0; margin:0; font-size:clamp(20px,1.4vw,26px); line-height:1.5;
-  font-weight:450; overflow-wrap:anywhere; white-space:pre-line;
+  min-width:0; min-height:0; margin:0; overflow:auto;
+  font-size:clamp(20px,1.4vw,26px); line-height:1.48; font-weight:450; overflow-wrap:anywhere; white-space:pre-wrap;
+  overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#758e80 transparent;
 }
-.wb-speech-card[data-reading] .wb-speech-text {
-  display:block; max-height:var(--wb-reading-height,min(28dvh,260px)); overflow-y:auto;
-  white-space:pre-wrap; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#81988a transparent;
-}
-.wb-speech-aside { color:#52665c; font-size:.9em }
+.wb-speech-aside { color:#425c50; font-size:.9em }
 .wb-speech-text:focus-visible { outline:2px solid #719184; outline-offset:2px; border-radius:2px }
-.wb-speech-card:is(:hover,:focus-within,[data-reading]) {
-  /* A paused fade should stay readable even when the pointer arrives at its very end. */
-  opacity:1 !important; transform:none !important;
+.wb-speech-card:is(:hover,:focus-within) {
+  /* A reader can catch a bubble even during its last seconds. */
+  opacity:1 !important;
 }
 @keyframes wb-call-fade {
-  0% {opacity:0;transform:translateX(6px)}
-  3%,88% {opacity:1;transform:none}
-  100% {opacity:0;transform:none}
+  0%,100% {opacity:0}
+  3%,76% {opacity:1}
 }
 @media (prefers-reduced-motion:reduce) {
   .wb-call-card {animation-name:wb-call-fade-still}
-  @keyframes wb-call-fade-still {0%,88%{opacity:1} 100%{opacity:0}}
+  @keyframes wb-call-fade-still {0%,76%{opacity:1} 100%{opacity:0}}
 }
 .notes-empty { color: var(--muted) }
 .notes:has(.notes-empty) { display: grid; align-content: center; text-align: center }
