@@ -89,6 +89,17 @@ body.maximized .game-window { width: 100%; max-width: none; height: 100dvh; bord
 #roll-dice small,#roll-dice strong { display:block }
 #roll-dice small { color:#f3d99c; font-size:11px; margin-bottom:2px }
 #roll-dice strong { font-size:20px }
+#roll-bag {
+  position:absolute; left:calc(100% + 8px); top:50%; transform:translateY(-50%);
+  display:flex; align-items:center; gap:7px; min-height:40px; padding:0 11px;
+  color:#234d40; background:#fff5d9; border:1px solid #92784d; border-radius:9px;
+  box-shadow:0 2px 0 #725f42,0 3px 8px #18322b45; font-size:14px; font-weight:700; white-space:nowrap;
+}
+#roll-bag:hover { background:#ffe8ad }
+#roll-bag:active { transform:translateY(calc(-50% + 2px)) }
+.bag-icon { position:relative; width:16px; height:15px; margin-top:3px; border:2px solid; border-radius:5px 5px 3px 3px }
+.bag-icon::before { content:""; position:absolute; left:2px; right:2px; top:-6px; height:5px; border:2px solid; border-bottom:0; border-radius:4px 4px 0 0 }
+.bag-icon::after { content:""; position:absolute; left:1px; right:1px; bottom:2px; height:3px; background:currentColor; border-radius:1px }
 .roll-die { flex:none; width:29px; height:29px; border:2px solid #f7dfaa; border-radius:6px; transform:rotate(-10deg); background-color:#fff4d7; background-image:radial-gradient(circle at 27% 26%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 72% 26%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 50% 50%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 27% 73%,#924625 2.2px,transparent 2.9px),radial-gradient(circle at 72% 73%,#924625 2.2px,transparent 2.9px); box-shadow:1px 2px 0 #c3aa78 }
 .bag-balance { color:#596652; margin:0 0 12px }
 .bag-stock { display:grid; gap:10px }

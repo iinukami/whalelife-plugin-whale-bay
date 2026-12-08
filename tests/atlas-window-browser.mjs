@@ -170,6 +170,7 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     const spread = i => Math.max(...points.map(p=>p[i]))-Math.min(...points.map(p=>p[i]));
     assert.ok(spread(0)<.00015 && spread(1)<.00015,'门址留在同一底图坐标');
     assert.ok(spread(2)>.018 || spread(3)>.018,'棋子确实沿街移动');
+    await page.setViewportSize({width:1280,height:800});
     load('island',3);
     state = act(state,'use-compass-2').state;
     await page.reload();
@@ -179,11 +180,51 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     assert.match(await back(),/harbour-island.webp/);
     assert.notEqual(await map.locator('.wb-atlas').evaluate(el => getComputedStyle(el,'::before').filter),'none');
     assert.equal(await map.locator('.wb-route-end').count(),2);
+    const checkRoute = async (id, name, price) => {
+      const marker = map.locator('[data-route-action="' + id + '"]');
+      const action = page.locator('#actions [data-action="' + id + '"]');
+      await marker.waitFor();
+      assert.equal(await marker.innerText(), (id === 'street' ? 'A · ' : 'B · ') + name);
+      assert.equal(await action.innerText(), name + ' · ' + price);
+      const fits = await marker.evaluate(node => {
+        const label = node.getBoundingClientRect(), port = node.closest('.wb-viewport').getBoundingClientRect();
+        return label.left >= port.left && label.right <= port.right && label.top >= port.top && label.bottom <= port.bottom;
+      });
+      assert.ok(fits, name + ' 的整块标牌在可视地图内');
+      await marker.click({trial:true});
+    };
+    await checkRoute('street','沿街步行 → 5号 水手面包房','免费');
+    await checkRoute('ferry','灯塔邮船 → 13号 海图书局','10 贝币');
     const expected = view(state).routeChoice.shortcutTo;
     await map.locator('[data-route-action="ferry"]').click();
     await page.waitForFunction(() => !document.querySelector('.wb-route-end'));
     assert.ok(commands.some(c => c.action==='ferry'));
     assert.equal(state.players[0].position,expected);
+    load('harbor',18,1);
+    state.round = 2;
+    state.players[0].cash = 12;
+    state = act(state,'use-compass-6').state;
+    await page.reload();
+    await checkRoute('street','沿街步行 → 0号 鲸湾码头','免费');
+    await checkRoute('bridge','潮门栈桥 → 18号 晚风夜市','12 贝币（付清后在岔口出局）');
+    await page.locator('#actions [data-action="bridge"]').click();
+    await page.waitForFunction(() => !document.querySelector('.wb-route-end'));
+    assert.equal(state.players[0].position,18);
+    assert.equal(state.players[0].eliminated,true);
+    for (const [mapId, from, action, name, price, end] of [
+      ['harbor',6,'use-compass-3','横湾渡船 → 17号 观潮照相馆','18 贝币',17],
+      ['island',3,'roll','灯塔邮船 → 20号 湾口公告栏','10 贝币',20],
+    ]) {
+      load(mapId,from);
+      state.seed = 25; // The regular dice give nine steps to the island's eastern edge.
+      state = act(state,action).state;
+      await page.reload();
+      await checkRoute('ferry',name,price);
+      await map.locator('[data-route-action="ferry"]').click();
+      await page.waitForFunction(() => !document.querySelector('.wb-route-end'));
+      assert.equal(state.players[0].position,end);
+    }
+    await page.setViewportSize({width:1440,height:900});
     // Buying out a developed shop moves exactly one building between owners.
     load('harbor',0,1);
     state.shops[1] = {owner:1,level:2};
@@ -217,6 +258,44 @@ test('桌面两幅地图、固定门址、全屏资料浮窗及路障和岔口',
     await firstRow.getByRole('cell',{name:'0 栋',exact:true}).waitFor();
     assert.equal(await page.evaluate(() => window.walkingShopCount),'1 栋','走棋时只展示已播放的产权');
     assert.deepEqual(await firstRow.locator('th,td').allTextContents(),['你','0 栋','0','0','0']);
+    await page.setViewportSize({width:1280,height:800});
+    for (const mapId of ['harbor','island']) {
+      load(mapId,0,1);
+      // Complete district with a second-level shop and a public stop between its shops.
+      for (const id of [1,2,4,5]) state.shops[id] = {owner:1,level:id===2 ? 2 : 1};
+      state.shops[11] = {owner:0,level:2};
+      await page.reload();
+      await map.getByRole('button',{name:'全岛总览'}).click();
+      assert.equal(await map.getAttribute('data-camera'),'overview');
+      assert.ok(await map.getByText('店租单位：贝币').isVisible());
+      const plates = await map.locator('[data-kind="shop"]').evaluateAll(shops => shops.map(shop => {
+        const sign = shop.querySelector('.wb-sign');
+        const owner = sign.querySelector('.wb-owner');
+        return {id:Number(shop.dataset.tile), owner:owner.innerText, ownerFits:owner.scrollWidth <= owner.clientWidth+1,
+          rent:sign.querySelector('.wb-plot-rent').innerText, opacity:getComputedStyle(sign).opacity};
+      }));
+      assert.equal(plates.length,16);
+      for (const plate of plates) {
+        assert.equal(plate.opacity,'1');
+        assert.ok(plate.ownerFits,'店主名在第 '+plate.id+' 格完整显示');
+        if ([1,2,4,5].includes(plate.id)) {
+          assert.ok(plate.owner.includes(state.players[1].name));
+          assert.equal(plate.rent,'合租 104');
+        } else if (plate.id === 11) {
+          assert.ok(plate.owner.includes('我的'));
+          assert.equal(plate.rent,'租 42');
+        } else {
+          assert.equal(plate.rent,'空铺免租');
+        }
+      }
+      const overlaps = await map.locator('[data-kind="shop"] .wb-sign,[data-landmark] .wb-sign').evaluateAll(signs => {
+        const boxes = signs.map(sign => sign.getBoundingClientRect());
+        return boxes.some((box,i) => boxes.slice(i+1).some(other =>
+          Math.min(box.right,other.right) > Math.max(box.left,other.left)+1 &&
+          Math.min(box.bottom,other.bottom) > Math.max(box.top,other.top)+1));
+      });
+      assert.ok(!overlaps,'店铺门牌与公共地标牌相互错开');
+    }
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });

@@ -223,6 +223,24 @@ export function playbackFrame(board, matchId) {
   };
 }
 
+function landmarkName(tile) {
+  return tile.id + '号 ' + tile.name;
+}
+
+export function routeChoices(view) {
+  const fork = view.routeChoice;
+  const route = fork && view.routes?.find(item => item.id === fork.routeId);
+  if (!route) return [];
+  // A fare that spends the player's last coin ends the turn at the junction.
+  const outAtJunction = view.players[view.current].cash === route.fare;
+  const end = outAtJunction ? route.from : fork.shortcutTo;
+  return [
+    {id:'street', end:fork.streetTo, label:'沿街步行 → ' + landmarkName(view.board[fork.streetTo]), cost:'免费'},
+    {id:route.id, end, label:route.name + ' → ' + landmarkName(view.board[end]),
+      cost:route.fare + ' 贝币' + (outAtJunction ? '（付清后在岔口出局）' : '')},
+  ];
+}
+
 function drawRoutes(scene) {
   const {canvas, view, match, plots} = scene;
   const {stops, bearing} = scene.layout;
@@ -273,7 +291,8 @@ function drawRoutes(scene) {
     const inkColor = route.open === false ? '#746b58' : route.id === 'bridge' ? '#98482d' : '#176376';
     ink(bearing(route.from, route.to), [[selected ? '#fff3a3' : '#fff4d9', selected ? 12 : 7.5], [inkColor, 4.5, [7, 9]]]);
     if (selected && !scene.playing) {
-      for (const [street, end] of [[true, view.routeChoice.streetTo], [false, view.routeChoice.shortcutTo]]) {
+      for (const {id, end} of routeChoices(view)) {
+        const street = id === 'street';
         let from = route.from;
         const path = [];
         for (let step=0; from !== end && step < stops.length; step++) {
@@ -321,7 +340,7 @@ function placeDescription(tile, players, view) {
   const route = view.routes?.find(r => r.from === tile.id);
   if (!route) return text;
   const service = route.parity === 1 ? '奇数轮' : '偶数轮';
-  return text + '　' + service + '经过时可走' + route.name + '至' + view.board[route.to].name + '（' + route.fare + ' 贝币）。';
+  return text + '　' + service + '经过时可走' + route.name + '至' + landmarkName(view.board[route.to]) + '（' + route.fare + ' 贝币）。';
 }
 
 function selectStop(scene, index) {
@@ -624,7 +643,7 @@ function newScene(board, details, match, preview) {
   const streets = element('span', 'wb-key-main', '街道');
   const shortcuts = element('span', 'wb-key-cut', '支线');
   shortcuts.hidden = !match.view.routes?.length;
-  legend.append(streets, shortcuts);
+  legend.append(streets, shortcuts, element('span','wb-rent-key','店租单位：贝币'));
   const mapStyles = element('div', 'wb-map-styles');
   mapStyles.setAttribute('role','group');
   mapStyles.setAttribute('aria-label','地图画面');
@@ -707,9 +726,8 @@ function newScene(board, details, match, preview) {
     const owner = element('span', 'wb-owner');
     owner.hidden = true;
     const sign = element('span', 'wb-sign');
-    const chain = element('span','wb-chain-rent');
-    chain.hidden = true;
-    sign.append(label, owner, chain);
+    sign.append(label, owner);
+    if (tile.kind === 'shop') sign.append(element('span', 'wb-plot-rent'));
     button.append(disc, sign);
     button.setAttribute('aria-pressed', 'false');
     stage.append(button);
@@ -827,13 +845,19 @@ function paintTile(scene, tile) {
     paintStorefront(btn.querySelector('.wb-storefront'), tile, color, mine);
     if (color) btn.style.setProperty('--owner-color',color);
     else btn.style.removeProperty('--owner-color');
-    const chain = btn.querySelector('.wb-chain-rent');
-    // Print a single rent plate per connected street, even when it contains three stores.
-    chain.hidden = !(tile.chain?.length > 1 && tile.chain[0] === tile.id);
-    if (!chain.hidden) chain.textContent = tile.chain.length + '铺合租 ' + tile.chainRent;
+    const rent = btn.querySelector('.wb-plot-rent');
+    const linked = tile.owner != null && tile.chain?.length > 1;
+    rent.classList.toggle('wb-chain-rent', Boolean(linked && tile.chain[0] === tile.id));
+    if (tile.owner == null) rent.textContent = '空铺免租';
+    else {
+      rent.textContent = (linked ? '合租 ' : '租 ') + (tile.chainRent ?? tile.rent);
+      if (linked) rent.prepend(element('span', 'wb-chain-size', tile.chain.length + '铺'));
+      rent.append(element('span','wb-rent-unit',' 贝币'));
+    }
   }
   if (!sign.hidden) {
-    sign.textContent = (mine ? '我的' : view.players[tile.owner]?.name || '店主') + ' · ' + tile.level + '级';
+    sign.textContent = mine ? '我的' : view.players[tile.owner]?.name || '店主';
+    sign.append(element('span','wb-shop-level',' · ' + tile.level + '级'));
   }
   btn.classList.toggle('wb-junction', view.routeChoice?.routeId != null && view.routes?.some(r => r.id === view.routeChoice.routeId && r.from === tile.id));
 }
@@ -871,7 +895,8 @@ function setupPieces(scene, match) {
     scene.tokens.push(token);
   }
   const routes = view.routes || [];
-  const key = JSON.stringify([routes, view.routeChoice, view.current]);
+  const choices = routeChoices(view);
+  const key = JSON.stringify([routes, choices, view.current]);
   if (scene.routeKey !== key) {
     scene.section.querySelector('.wb-key-cut').hidden = !routes.length;
     for (const label of scene.stage.querySelectorAll('.wb-spur-label,.wb-route-end')) label.remove();
@@ -884,12 +909,12 @@ function setupPieces(scene, match) {
       label.style.top = y + '%';
       scene.stage.append(label);
       if (view.routeChoice?.routeId === route.id) {
-        const options = [['street','A · 沿街',view.routeChoice.streetTo],[route.id,'B · '+route.name,view.routeChoice.shortcutTo]];
-        for (const [id,title,end] of options) {
-          const marker = element('button','wb-route-end',title+' → '+view.board[end].name);
+        for (const {id, label, cost, end} of choices) {
+          const marker = element('button','wb-route-end',(id === 'street' ? 'A · ' : 'B · ') + label);
           marker.type = 'button';
+          marker.title = label + ' · ' + cost;
           marker.dataset.routeAction = id;
-          marker.style.left = scene.layout.stops[end][0] + '%';
+          marker.style.setProperty('--route-x', scene.layout.stops[end][0] + 'cqw');
           marker.style.top = scene.layout.stops[end][1] + '%';
           marker.disabled = view.players[view.current]?.role !== 'human' || scene.board.id !== 'game-board';
           marker.addEventListener('click', () => {

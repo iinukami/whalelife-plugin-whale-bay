@@ -26,7 +26,7 @@ async function withGamePage(check) {
   });
 }
 
-test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {timeout:100000}, () =>
+test('掷骰旁的背包可使用遥控骰，在集市补货后能在全屏放路障', {timeout:100000}, () =>
   withGamePage(async (page, match) => {
     await page.locator('#level-map').selectOption('harbor');
     assert.ok(await page.locator('#my-desk').isHidden());
@@ -40,12 +40,22 @@ test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {t
     assert.equal(started.view.rounds, 4);
     assert.equal(await page.locator('#my-round').innerText(), '第 1 / 4 轮');
     assert.equal(await page.locator('#my-cash').innerText(), String(started.view.players[0].cash));
-    await page.locator('#bag-open').click();
+    const roll = page.getByRole('button', {name:'掷骰子', exact:true});
+    const bag = page.locator('#roll-prompt').getByRole('button', {name:'背包', exact:true});
+    const diceBox = await roll.boundingBox();
+    const bagBox = await bag.boundingBox();
+    const gap = bagBox.x - diceBox.x - diceBox.width;
+    assert.ok(gap > 0 && gap <= 12, '背包按钮应紧邻掷骰按钮，点击区域分开');
+    assert.ok(Math.abs(bagBox.y + bagBox.height / 2 - diceBox.y - diceBox.height / 2) < 2);
+    await bag.click();
+    assert.ok(await page.locator('#desk-dialog').evaluate(el => el.matches(':modal')));
+    assert.equal((await match()).version, started.version, '打开背包不应消耗回合');
     const compass = page.locator('.bag-item[data-item="compass"]');
     await compass.locator('select').selectOption('use-compass-6');
     await compass.getByRole('button',{name:'使用并走棋'}).click();
     const stock = page.locator('#actions [data-action="stock-barrier"]');
     await stock.waitFor();
+    assert.ok(await bag.isHidden(), '在集市购买阶段收起中央掷骰与背包');
     assert.match(await stock.innerText(),/48/);
     const atMarket = await match();
     assert.equal(atMarket.view.players[0].position,6);
@@ -56,8 +66,16 @@ test('港湾自定四轮，从集市购买路障，再从地图选择脚下', {t
     assert.equal(stocked.view.players[0].inventory.barrier,1);
     assert.equal(await page.locator('#my-cash').innerText(),String(stocked.view.players[0].cash));
     await page.reload();
-    await page.locator('#bag-open').click();
-    await page.locator('.bag-item[data-item="barrier"] button').click();
+    await page.locator('#game-board .wb-full-label').click();
+    await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+    await bag.click();
+    const place = page.locator('.bag-item[data-item="barrier"] button');
+    await place.click();
+    assert.ok(await bag.isHidden());
+    await page.locator('#barrier-cancel').click();
+    assert.ok(await bag.evaluate(el => el === document.activeElement));
+    await bag.click();
+    await place.click();
     const targets = page.locator('#game-board .wb-barrier-target');
     assert.deepEqual((await targets.evaluateAll(nodes=>nodes.map(n=>Number(n.dataset.tile)))).sort((a,b)=>a-b),[3,4,5,6,7,8,9]);
     await targets.and(page.locator('[data-tile="6"]')).click();

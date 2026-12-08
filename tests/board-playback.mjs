@@ -122,6 +122,7 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
       await page.waitForFunction(() => window.motion.includes(false), undefined, {timeout:35000});
       assert.match(await whaleInfo.textContent(), /想买海图书局/);
       await page.locator('#close-dialog').click();
+      await page.locator('#playing #notes').waitFor({state:'visible'});
       assert.equal(await map.getAttribute('data-camera'), 'follow');
 
       const {walk, motion} = await page.evaluate(() => ({walk:window.walk,motion:window.motion}));

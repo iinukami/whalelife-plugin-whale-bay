@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { barrierIcon, focusBoardTile, playbackFrame, renderBoard, renderPlayers, renderRanking, selectBarrierPreview, setBarrierTargets } from './board.js';
+import { barrierIcon, focusBoardTile, playbackFrame, renderBoard, renderPlayers, renderRanking, routeChoices, selectBarrierPreview, setBarrierTargets } from './board.js';
 import { attachTableWindow } from './table-window.js';
 import { attachSound } from './sound.js';
 import { appendNoteCalls, attachCallPopups, createCallHistory } from './feedback.js';
@@ -20,6 +20,7 @@ const start = byId('start');
 const restartButton = byId('restart-button');
 const rollPrompt = byId('roll-prompt');
 const bagButton = byId('bag-open');
+const rollBag = byId('roll-bag');
 const bots = byId('bot-count');
 const invite = byId('invite-whale');
 const mapSelect = byId('level-map');
@@ -62,6 +63,7 @@ let dialogKind;
 let setupMatch;
 let queuedStart;
 let bagKey = '';
+let bagOpener = bagButton;
 let barrierTurn = null;
 let noteFilter = 'all';
 let processedEvents = 0;
@@ -514,17 +516,22 @@ function renderActions(match) {
     return;
   }
   bagButton.hidden = !view.items?.length || match.finished || view.players.some(player => player.role === 'human' && player.eliminated);
+  rollBag.hidden = bagButton.hidden;
   const key = JSON.stringify([match.id, match.version, match.finished, match.reflectionStatus, mine, busy, resumeQuietly, state.busy, state.error]);
   if (key === actionKey) return;
   actionKey = key;
   const actions = byId('actions');
   actions.replaceChildren();
   if (mine && !match.finished) {
+    const routes = routeChoices(view);
     for (const [i, choice] of view.actions.entries()) {
       if (choice.id === 'roll' || choice.id.startsWith('use-') || choice.id.startsWith('place-barrier-') ||
           (choice.id.startsWith('stock-') && view.phase !== 'market')) continue;
       if (choice.id.startsWith('configure-') || choice.id === 'end-season') continue;
-      const label = choice.id === 'buyout' && hasRetiredDice(match) ? '查看新收购价' : choice.label;
+      const route = routes.find(option => option.id === choice.id);
+      let label = choice.label;
+      if (route) label = route.label + ' · ' + route.cost;
+      if (choice.id === 'buyout' && hasRetiredDice(match)) label = '查看新收购价';
       const control = button(label, i ? 'secondary' : 'primary', () =>
         send({ op:'action', id:match.id, version:match.version, action:choice.id }));
       control.dataset.action = choice.id;
@@ -1050,7 +1057,7 @@ function dismissBarrierPick() {
   cancelBarrierPick();
   const match = ownMatch();
   if (match) renderActions(match);
-  bagButton.focus({preventScroll:true});
+  bagOpener.focus({preventScroll:true});
 }
 byId('barrier-cancel').onclick = dismissBarrierPick;
 document.addEventListener('keydown', event => {
@@ -1058,14 +1065,17 @@ document.addEventListener('keydown', event => {
     event.preventDefault(); dismissBarrierPick();
   }
 });
-bagButton.addEventListener('click', () => {
+function openBag(event) {
   if (!ownMatch()?.view.items?.length) return;
+  bagOpener = event.currentTarget;
   cancelBarrierPick();
   dialogKind = 'bag';
   bagKey = '';
   showDialog('我的背包');
   renderBag();
-});
+}
+bagButton.addEventListener('click', openBag);
+rollBag.addEventListener('click', openBag);
 byId('history-button').addEventListener('click', showHistory);
 restartButton.addEventListener('click', openNewGame);
 byId('cancel-start').addEventListener('click', () => dialog.close());

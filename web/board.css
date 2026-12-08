@@ -125,9 +125,27 @@
 .wb-owned .wb-disc { background:var(--owner-color); border:2px solid #fff3c9 }
 .wb-mine .wb-disc { outline:2px solid #ffe3a6; box-shadow:0 0 0 4px var(--owner-color) }
 .wb-mine .wb-sign { border:2px solid var(--owner-color); box-shadow:0 0 0 1px #ffeaa8,0 2px 4px #2919069c }
-.wb-chain-rent { font-size:clamp(9px,1.1cqw,12px); color:#47361c; background:#ffe6a1; padding:2px 4px }
-.wb-tile:has(.wb-chain-rent:not([hidden])) .wb-sign { opacity:1; background:#fff4d6; border:1px solid var(--owner-color) }
-.wb-map:not(.wb-zoomed) .wb-tile:has(.wb-chain-rent:not([hidden])):not(.wb-mine):not([aria-pressed=true]):not(:hover):not(:focus-visible) .wb-site-label { display:none }
+.wb-plot-rent { padding:2px 4px; font-size:clamp(10px,1.1cqw,13px); color:#47361c }
+.wb-zoomed .wb-plot-rent:not(.wb-chain-rent), .wb-zoomed .wb-route-key .wb-rent-key { display:none }
+.wb-chain-rent { background:#ffe6a1 }
+.wb-map[data-camera="overview"] .wb-tile[data-kind="shop"] .wb-sign {
+  width:max-content; opacity:1; background:#fffae9; border:1px solid var(--owner-color,#9a8f71); box-shadow:0 1px 3px #302d204f;
+}
+.wb-map[data-camera="overview"] .wb-owned .wb-sign { grid-template-columns:auto auto }
+.wb-map[data-camera="overview"] .wb-owned .wb-site-label { grid-column:1/-1 }
+.wb-map[data-camera="overview"] .wb-tile[data-kind="shop"] .wb-site-label { font-size:clamp(10px,1.15cqw,14px); padding-inline:3px }
+.wb-map[data-camera="overview"] :is(.wb-chain-size,.wb-rent-unit,.wb-shop-level) { display:none }
+.wb-map[data-camera="overview"] .wb-owner { max-width:7em; text-overflow:ellipsis; overflow:hidden; border-radius:0 0 0 2px }
+.wb-map[data-camera="overview"] .wb-owned .wb-plot-rent { padding-inline:3px; background:#fff1c9 }
+.wb-map[data-camera="overview"] .wb-tile:not(.wb-owned) .wb-plot-rent { color:#605f4e; font-weight:500 }
+.wb-map[data-camera="overview"][data-map-id="harbor"] .wb-tile[data-tile="1"] .wb-sign {
+  top:auto; bottom:82%;
+}
+.wb-map[data-camera="overview"][data-map-id="harbor"] .wb-tile[data-tile="10"] .wb-sign { left:95% }
+.wb-map[data-camera="overview"][data-map-id="harbor"] .wb-tile[data-tile="16"] .wb-sign { top:138% }
+.wb-map[data-camera="overview"][data-map-id="island"] .wb-tile[data-tile="16"] .wb-sign {
+  left:0; transform:translateX(-100%);
+}
 .wb-new-shop .wb-sign { animation: wb-put-up .65s ease-out }
 @keyframes wb-put-up { 0% {transform:translate(-50%,-8px) scale(.8);opacity:.4} 60% {transform:translate(-50%,1px) scale(1.08)} }
 .wb-visited .wb-disc { box-shadow: 0 0 0 2px #fff5b4,0 0 0 4px #bd7929 }
@@ -188,9 +206,11 @@
   font-size:clamp(8px,1.1cqw,12px); font-weight:700; letter-spacing:.05em; padding:.16em .46em;
 }
 .wb-spur-label[data-route="bridge"] { background:#7d4b31eb }
-.wb-route-end { position:absolute; z-index:44; white-space:nowrap; padding:4px 8px; border:2px solid #fff4d6;
-  border-radius:5px; transform:translate(-50%,9px); color:white; background:#894222; font-weight:700; box-shadow:0 2px 4px #392d1c88 }
-.wb-route-end:not([data-route-action="street"]) { background:#146372; transform:translate(-50%,calc(-100% - 18px)) }
+.wb-route-end { position:absolute; left:var(--route-x); z-index:44; white-space:nowrap; padding:4px 8px; border:2px solid #fff4d6;
+  /* Centre the label on its destination until either edge reaches the board margin. */
+  --label-x:clamp(calc(5px - var(--route-x)), -50%, calc(100cqw - var(--route-x) - 100% - 5px));
+  border-radius:5px; transform:translate(var(--label-x),9px); color:white; background:#894222; font-weight:700; box-shadow:0 2px 4px #392d1c88 }
+.wb-route-end:not([data-route-action="street"]) { background:#146372; transform:translate(var(--label-x),calc(-100% - 18px)) }
 .wb-playing .wb-route-end { display:none }
 .wb-map-styles { position:absolute; z-index:43; top:1.8%; left:1.4%; display:flex; gap:2px; padding:3px; border:1px solid #b4bbaa;
   background:#fbf8ebf5; border-radius:7px; box-shadow:0 1px 4px #283b2d36 }
