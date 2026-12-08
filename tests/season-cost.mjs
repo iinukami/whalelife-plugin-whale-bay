@@ -77,7 +77,7 @@ const requestedBots = process.env.WHALELIFE_COST_BOTS;
 if (requestedBots !== undefined) assert.ok([2,4].includes(Number(requestedBots)),'WHALELIFE_COST_BOTS 可设为 2 或 4');
 async function runSeason(botCount, pickAction, packagePath) {
   return withIsolatedHost(async ({app,root,json}) => {
-    const initial = newGame({inviteWhale:true,botCount},1);
+    const initial = newGame({inviteWhale:true,personaName:'鲸鲸',botCount},1);
     const sessionId = await app.sessions.current(), id = randomUUID();
     // A fixed ordinary conversation makes the full-context comparison reproducible.
     app.llm.chat = async () => ({text:'记下了。',toolCalls:[],usage:{}});

@@ -160,7 +160,7 @@ test('全屏可取消或确认重开，原桌留档，下一桌在同一会话�
     await form.getByLabel('赛程').selectOption('custom');
     await form.locator('#custom-rounds').fill('6');
     await form.locator('[data-pawn-option=octopus]').click();
-    await form.getByLabel('邀请鲸鲸同桌').setChecked(false);
+    await form.locator('#invite-whale').setChecked(false);
     await form.getByLabel('机器人店主').selectOption('1');
     const setupRoute = '**/whale-bay-shops/setup';
     await page.route(setupRoute, route => route.abort());

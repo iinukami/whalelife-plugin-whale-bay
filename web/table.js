@@ -35,7 +35,7 @@ const chatPanel = byId('chat-panel');
 const chatTools = byId('chat-tools');
 const setVoiceTable = attachVoice(chatInput);
 const pawnPickerRoot = byId('pawn-picker');
-const pawnPicker = mountPawnPicker(pawnPickerRoot, { match:null });
+const pawnPicker = mountPawnPicker(pawnPickerRoot);
 let state;
 let preview;
 let sequence = 0;
@@ -112,6 +112,7 @@ function textIfChanged(node, value) {
 }
 
 const ownMatch = () => state?.active?.gameId === gameId ? state.active : null;
+const tablePersonaName = match => match?.view.players.find(player => player.role === 'whale')?.name || match?.personaName || '本地 AI';
 const popups = attachCallPopups(gameBoard, dialog, ownMatch);
 let callHistory = createCallHistory(), archiveRequested = false;
 const gameInfo = () => state?.games.find(game => game.id === gameId);
@@ -247,6 +248,10 @@ function updateSetup() {
   const info = gameInfo();
   const match = ownMatch();
   const recover = recoverSetup(match);
+  const name = recover ? tablePersonaName(match) : state?.inviteeName || '本地 AI';
+  textIfChanged(byId('invite-label'), '邀请' + name + '同桌');
+  textIfChanged(byId('invite-cost'), name + '做选择和聊天会使用当前会话的模型。机器人店主在本机走棋。');
+  pawnPicker.setMatch(recover ? match : null, name);
   const inDialog = dialog.open && dialogKind === 'setup' && setupMatch?.id === match?.id;
   const replacing = inDialog && match && !match.finished;
   const locked = busy || Boolean(queuedStart);
@@ -282,7 +287,7 @@ function updateSetup() {
     (match.keepReflection ? '新局会在大厅的局后记录保存完毕后开始。' : '');
   if (inDialog && match?.finished && !fullySettled(match)) hint = state.error || '正在按大厅设置保存局后记录，完成后可以开新局。';
   if (queuedStart) {
-    if (match.view.farewell) hint = state.error || '鲸鲸正在跟这一桌道别。';
+    if (match.view.farewell) hint = state.error || tablePersonaName(match) + '正在跟这一桌道别。';
     else hint = fullySettled(match) ? '即将开始下一局。' : '本局已收桌，等局后记录保存完毕就开新局。';
   }
   textIfChanged(byId('restart-note'), hint);
@@ -303,7 +308,7 @@ function updateSetup() {
 }
 
 function restartUnavailable(match) {
-  if (match.view.farewell) return '鲸鲸正在桌边发言。';
+  if (match.view.farewell) return tablePersonaName(match) + '正在桌边发言。';
   if (match.view.players[match.view.current]?.role !== 'human') return '轮到你行动时可以重新开局。';
   if (!match.view.actions.some(choice => choice.id === 'end-season')) return '这桌沿用旧版操作。先完成眼前这一步，轮到你时即可重新开局。';
   if (setupMatch.version !== match.version) return '棋盘已有新进展，请关闭后再点「重新开局」。';
@@ -876,8 +881,9 @@ function noteRow(match, event, seq) {
   row.dataset.kind = event.kind;
   const round = element('small', event.phase === 'postgame' ? '局后' : '第 ' + event.round + ' 轮');
   if (event.kind === 'action' && event.automatic === 'plan') {
-    const planned = element('span', '按鲸鲸的计划', 'note-plan');
-    planned.title = '鲸鲸在上一步已授权，条件满足后执行。';
+    const planner = tablePersonaName(match);
+    const planned = element('span', '按' + planner + '的计划', 'note-plan');
+    planned.title = planner + '在上一步已授权，条件满足后执行。';
     round.append(planned);
   }
   if (chat) {
@@ -1024,7 +1030,7 @@ dialog.addEventListener('close', () => {
   if (dialogBody.contains(chatPanel)) releaseInformation();
   if (dialogBody.contains(pawnPickerRoot) && !byId('start-form').contains(pawnPickerRoot)) {
     byId('pawn-setup').append(pawnPickerRoot);
-    pawnPicker.setMatch(null);
+    pawnPicker.setMatch(null, state?.inviteeName || '本地 AI');
   }
   // A new table uses the same seating controls as the first one.
   if (dialogBody.contains(byId('start-form'))) setup.insertBefore(byId('start-form'), byId('occupied'));
@@ -1074,7 +1080,7 @@ byId('change-pawns').addEventListener('click', () => {
   if (!match) return;
   dialogKind = 'pawns';
   showDialog('棋子外观');
-  pawnPicker.setMatch(match);
+  pawnPicker.setMatch(match, tablePersonaName(match));
   dialogBody.append(pawnPickerRoot);
 });
 for (const control of document.querySelectorAll('.chat-filters [data-filter]')) {

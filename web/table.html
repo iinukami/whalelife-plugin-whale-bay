@@ -77,8 +77,8 @@
             <p class="level-description" id="survival-info" hidden>现金归零即出局，最后一位店主获胜。至少需要两位店主。</p>
             <div id="pawn-setup"><div id="pawn-picker"></div></div>
             <label class="field"><span>机器人店主</span><select id="bot-count" name="botCount" disabled><option value="1">1 位</option></select></label>
-            <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale" aria-describedby="invite-cost"><span class="switch" aria-hidden="true"></span><span>邀请鲸鲸同桌</span></label>
-            <p id="invite-cost">鲸鲸做选择和聊天会使用当前会话的模型。机器人店主在本机走棋。</p>
+            <label class="invite"><input id="invite-whale" type="checkbox" name="inviteWhale" aria-describedby="invite-cost"><span class="switch" aria-hidden="true"></span><span id="invite-label">邀请本地 AI 同桌</span></label>
+            <p id="invite-cost">受邀店主做选择和聊天会使用当前会话的模型。机器人店主在本机走棋。</p>
             <p id="setup-error" class="message" role="alert" hidden></p>
             <div class="start-actions">
               <button id="cancel-start" class="secondary" type="button" hidden>取消</button>

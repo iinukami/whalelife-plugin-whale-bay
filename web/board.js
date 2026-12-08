@@ -6,7 +6,7 @@ import { pawnForSeat, pawnIcon } from './pawns.js';
 import { landingCash, seatCall } from './feedback.js';
 import { atlasLayout } from './atlas-layout.js';
 
-const roles = { human: '玩家', whale: '鲸鲸', bot: '机器人' };
+const roles = { human: '玩家', whale: '受邀 AI', bot: '机器人' };
 const kindNames = { pier: '码头', event: '港湾事件', market: '集市', shop: '铺面' };
 const descriptions = {
   pier: '经过或抵达码头可以领取营业款。',
@@ -651,7 +651,11 @@ function newScene(board, details, match, preview) {
   ['码头街','渔市巷','灯塔路','潮汐坊'].forEach((name,i) => areas.append(new Option(name,'area-'+i)));
   const people = element('optgroup');
   people.label = '店主';
-  match.view.players.forEach((player,i) => people.append(new Option(player.name,'player-'+i)));
+  match.view.players.forEach((player,i,players) => {
+    const sharedName = players.some((other,seat) => seat !== i && other.name === player.name);
+    const label = sharedName ? player.name + ' · ' + roles[player.role] : player.name;
+    people.append(new Option(label,'player-'+i));
+  });
   locate.append(areas,people);
   locate.addEventListener('change',() => {
     const [kind,number] = locate.value.split('-');

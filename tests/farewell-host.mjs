@@ -80,7 +80,7 @@ for (const inputMode of ['full','table']) {
       app.llm.chat = async ()=>answer('好。');
       await app.sessions.chat(await app.sessions.current(),outside,()=>{});
       await json(api,{op:'settings',keepReflection:false,...(catalog.inputContext && {inputContextMode:inputMode})});
-      const before = newGame({inviteWhale:true,botCount:1},4);
+      const before = newGame({inviteWhale:true,personaName:'鲸鲸',botCount:1},4);
       if (inputMode==='full') {
         before.round=18;
         before.current=2;
@@ -141,7 +141,7 @@ test('真人破产与终盘同一步，仅留一次告别；失败后可从同�
   withIsolatedHost(async host=>{
     const {json,app} = host;
     await json(api,{op:'settings',keepReflection:false});
-    const before = newGame({inviteWhale:true,botCount:0},3);
+    const before = newGame({inviteWhale:true,personaName:'鲸鲸',botCount:0},3);
     before.phase='buy';
     before.players[0].position=1;
     before.players[0].cash=55;
@@ -192,7 +192,7 @@ test('鲸鲸先出局后其他店主继续，最后收场是另一次发言机�
   withIsolatedHost(async host=>{
     const {app,json} = host;
     await json(api,{op:'settings',keepReflection:false});
-    const before = newGame({inviteWhale:true,botCount:1},6);
+    const before = newGame({inviteWhale:true,personaName:'鲸鲸',botCount:1},6);
     before.current=1;
     before.players[1].cash=2;
     before.players[1].inventory.compass=0;
@@ -228,7 +228,7 @@ test('真人先出局，鲸鲸会在原桌安慰，然后继续到最后收场',
   withIsolatedHost(async host=>{
     const {app,json} = host;
     await json(api,{op:'settings',keepReflection:false});
-    const before = newGame({inviteWhale:true,botCount:1,roundLimit:1},6);
+    const before = newGame({inviteWhale:true,personaName:'鲸鲸',botCount:1,roundLimit:1},6);
     before.phase='buy';
     before.players[0].position=1;
     before.players[0].cash=55;

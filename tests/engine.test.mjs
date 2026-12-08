@@ -9,7 +9,7 @@ import { board, rounds, soloTarget, startingCash } from '../src/board.mjs';
 import { drawInt, rollDice } from '../src/forge/rules.mjs';
 
 const solo = { inviteWhale: false, botCount: 0 };
-const duel = { inviteWhale: true, botCount: 0 };
+const duel = { inviteWhale: true, botCount: 0, personaName:'鲸鲸' };
 
 function landOn(state, position) {
   const distance = rollDice(state.seed).total;
@@ -42,6 +42,33 @@ test('只有受邀的鲸鲸入座，各桌各自保存，公开局面不携带�
   assert.deepEqual(first, copy);
   assert.deepEqual(act(JSON.parse(JSON.stringify(copy)), 'roll'), result);
   assert.equal(other.players[0].position, 0);
+});
+
+test('新桌绑定受邀人格，旧桌回放沿用归档名，同名买卖依席位记账', () => {
+  const invite = {inviteWhale:true, botCount:1, personaName:'泡泡'};
+  const first = newGame(invite, 2);
+  first.current = 1;
+  const saved = JSON.stringify(first);
+  invite.personaName = '阿帆';
+  const next = newGame(invite, 2);
+  assert.deepEqual(view(next).players.map(p => [p.role,p.name]), [['human','你'],['whale','阿帆'],['bot','阿帆']]);
+  assert.match(act(JSON.parse(saved),'use-compass-1').state.message, /^泡泡用遥控骰/);
+  const historical = JSON.parse(saved);
+  historical.players[1].name = '鲸鲸';
+  assert.match(act(historical,'use-compass-1').state.message, /^鲸鲸用遥控骰/);
+  for (const personaName of [undefined,null,'  ']) {
+    assert.equal(view(newGame({...invite,personaName},2)).players[1].name, '本地 AI');
+  }
+  assert.deepEqual(newGame({...invite,inviteWhale:false},2).players.map(p => p.name), ['你','阿帆']);
+
+  next.current = 1;
+  next.shops[1] = {owner:2,level:1};
+  const landed = act(next,'use-compass-1').state;
+  assert.match(landed.message, /阿帆（1号席）用遥控骰.*向阿帆（2号席）实付/);
+  const bought = act(landed,'buyout').state;
+  assert.match(bought.message, /阿帆（1号席）支付 .*给阿帆（2号席）/);
+  assert.equal(bought.shops[1].owner,1);
+  assert.equal(bought.trail.at(-1).seat,1);
 });
 
 test('购铺、拒买与回店扩建，购买成本计入净资产，扩建封顶', () => {

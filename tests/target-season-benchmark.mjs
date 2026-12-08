@@ -44,7 +44,7 @@ async function extractModules(root, revision, dest, folders) {
 }
 
 function initialRun(engine, parent, estimateTokens, settings = {}) {
-  const state = engine.newGame({inviteWhale:true,botCount:2,...settings},1);
+  const state = engine.newGame({inviteWhale:true,personaName:'鲸鲸',botCount:2,...settings},1);
   return {
     engine, parent, estimateTokens, state,
     events:[{seq:1,at,round:1,kind:'system',seat:null,text:state.players.length + ' 位玩家已入座'}],

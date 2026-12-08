@@ -99,8 +99,10 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       page.on('pageerror', error => errors.push(error.message));
       const url = origin + api;
       // Exercise optional display fields on parents from before they were introduced.
+      snapshot.active.view.players.push({...snapshot.active.view.players[0], seat:1, role:'whale', name:'老港'});
+      snapshot.active.roles.push('whale');
       events.push({kind:'action',automatic:'plan',seat:1,round:match.view.round,seq:events.length+1,
-        text:'鲸鲸按开局报价购下了水手面包房。'});
+        text:'老港按开局报价购下了水手面包房。'});
       delete snapshot.active.chat;
       const sent = [];
       await page.route(url, async route => {
@@ -117,7 +119,7 @@ test('综合按时间呈现全部消息，结算后按原桌的公开能力发�
       });
       await page.goto(origin + table);
       const notes = page.locator('#notes'), all = page.locator('#notes-all');
-      await notes.getByText('按鲸鲸的计划',{exact:true}).waitFor();
+      await notes.getByText('按老港的计划',{exact:true}).waitFor();
       const input = page.getByRole('textbox', {name:'本桌公开消息'});
       await page.waitForFunction(() => document.querySelector('#notes .note-chat') || !document.querySelector('#notice').hidden,
         undefined, {timeout:10000}).catch(error => { throw Error(errors.join('\n') || error.message); });

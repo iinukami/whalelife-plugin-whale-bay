@@ -40,14 +40,17 @@ function openingMessage(mapId, limit, solo) {
     : `各位店主在${port}集合。第 ${limit} 轮打烊，按净资产排名。`;
 }
 
-export function newGame({ inviteWhale = false, botCount = inviteWhale ? 0 : 1, mapId = 'harbor', roundLimit:limit = rounds } = {}, seed = randomBytes(4).readUInt32LE()) {
+export function newGame({ inviteWhale = false, personaName, botCount = inviteWhale ? 0 : 1, mapId = 'harbor', roundLimit:limit = rounds } = {}, seed = randomBytes(4).readUInt32LE()) {
   if (typeof inviteWhale !== 'boolean' || !Number.isInteger(botCount) || botCount < 0 || botCount > maxBots) {
-    throw Error('开桌人数无效，请重新选择是否邀请鲸鲸及机器人数。');
+    throw Error('开桌人数无效，请重新选择是否邀请 AI 及机器人数。');
   }
   if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error('无效的游戏随机种子。');
   validateSeason(mapId, limit, !inviteWhale && !botCount);
   const seats = [{ role: 'human', name: '你' }];
-  if (inviteWhale) seats.push({ role: 'whale', name: '鲸鲸' });
+  if (inviteWhale) {
+    const name = typeof personaName === 'string' ? personaName.trim() : '';
+    seats.push({ role: 'whale', name: name || '本地 AI' });
+  }
   for (const name of botNames.slice(0, botCount)) seats.push({ role: 'bot', name });
   return {
     schema, rulesVersion:2, seed, mapId, roundLimit:limit, current: 0, round: 1, phase: 'roll', seq: 0, trail: [],
@@ -55,6 +58,14 @@ export function newGame({ inviteWhale = false, botCount = inviteWhale ? 0 : 1, m
     shops: board.map(() => null), dice: [], diceSeat: null, lastLanding: null,
     message: openingMessage(mapId, limit, seats.length === 1),
   };
+}
+
+// A persona can share a display name with another seat. Disambiguate text
+// receipts while keeping the exact archived name on each seat.
+export function seatLabel(desk, seat = desk.current) {
+  const name = desk.players[seat].name;
+  return desk.players.some((other, index) => index !== seat && other.name === name)
+    ? `${name}（${seat}号席）` : name;
 }
 
 function shopWorth(tile, level) {
@@ -716,7 +727,7 @@ export function modelView(publicView, { seat = publicView.current, mode = 'turn'
     const credits = Object.entries(bonusNames).filter(([key]) => player[key] > 0)
       .map(([key, name]) => [name, player[key]]);
     if (showWallets) {
-      const name = player.name === '你' ? '玩家' : player.name;
+      const name = player.role === 'human' && player.name === '你' ? '玩家' : player.name;
       const holder = `${index}号${name}${index === seat ? '（本席）' : ''}`;
       row.push({[holder]:credits.length ? Object.fromEntries(credits) : '无券'});
     } else if (credits.length) row.push(Object.fromEntries(credits));
@@ -955,7 +966,7 @@ function eliminateIfBroke(state, seat, events, frame) {
     released++;
   }
   (frame.eliminatedSeats ??= []).push(seat);
-  events.push(`${player.name}现金归零，提前出局。${released ? released + ' 家店铺已恢复为空地。' : ''}`);
+  events.push(`${seatLabel(state, seat)}现金归零，提前出局。${released ? released + ' 家店铺已恢复为空地。' : ''}`);
 }
 
 function finishIfLast(state, events) {
@@ -967,7 +978,7 @@ function finishIfLast(state, events) {
   state.phase = 'finished';
   if (active.length === 1) {
     state.current = active[0];
-    events.push(`${state.players[state.current].name}成为最后一位店主，提前获胜。`);
+    events.push(`${seatLabel(state)}成为最后一位店主，提前获胜。`);
   } else {
     events.push(state.players.length === 1 ? '单人开店提前结束，未达成开店目标。' : '所有店主均已出局，本桌提前打烊。');
   }
@@ -1026,7 +1037,8 @@ function arriveAtShop(state, player, tile, events, frame) {
     owner.cash = settlement.ownerCash + credit;
     const term = chain.length === 1 ? tile.name :
       chain.map(id => board[id].name).join('、') + `共 ${chain.length} 家连铺，合计`;
-    const parts = [`${term}应收 ${rent} 贝币。向${owner.name}实付 ${settlement.paid} 贝币。`];
+    const ownerName = seatLabel(state, owned.owner);
+    const parts = [`${term}应收 ${rent} 贝币。向${ownerName}实付 ${settlement.paid} 贝币。`];
     if (credit) {
       player.rentCredit -= credit;
       parts.push(`互助会代付 ${credit} 贝币。`);
@@ -1038,7 +1050,7 @@ function arriveAtShop(state, player, tile, events, frame) {
     const price = buyoutPrice(tile, owned.level);
     if (player.cash >= price) {
       state.phase = 'buyout';
-      events.push(`可再付 ${price} 贝币向${owner.name}收购${tile.name}（${owned.level} 级）。`);
+      events.push(`可再付 ${price} 贝币向${ownerName}收购${tile.name}（${owned.level} 级）。`);
     }
   }
 }
@@ -1056,7 +1068,7 @@ function triggerBarrier(state, tileId, events, frame) {
   const index = state.barriers?.findIndex(block => block.tile === tileId) ?? -1;
   if (index < 0) return;
   [frame.barrierHit] = state.barriers.splice(index,1);
-  events.push(`${state.players[state.current].name}被路障截停在${board[tileId].name}，本次移动结束，路障移除。`);
+  events.push(`${seatLabel(state)}被路障截停在${board[tileId].name}，本次移动结束，路障移除。`);
 }
 
 function moveAlong(state, path, kind, events, frame) {
@@ -1123,12 +1135,12 @@ function roll(state, events, frame, actionId) {
   if (fixed) {
     player.inventory.compass--;
     state.dice = [Number(actionId.slice('use-compass-'.length))];
-    prefix = `${player.name}用遥控骰走 ${state.dice[0]} 格`;
+    prefix = `${seatLabel(state)}用遥控骰走 ${state.dice[0]} 格`;
   } else {
     const pair = rollDice(state.seed);
     state.seed = pair.seed;
     state.dice = pair.dice;
-    prefix = `${player.name}掷出 ${state.dice.join(' + ')}`;
+    prefix = `${seatLabel(state)}掷出 ${state.dice.join(' + ')}`;
   }
   state.diceSeat = state.current;
   const total = state.dice.reduce((sum, value) => sum + value, 0);
@@ -1159,12 +1171,12 @@ function followRoute(state, actionId, events, frame) {
     player.cash -= route.fare;
     cashOnStep(frame, 0, -route.fare);
     if (player.cash === 0) {
-      events.push(`${player.name}支付${route.name}费用 ${route.fare} 贝币。`);
+      events.push(`${seatLabel(state)}支付${route.name}费用 ${route.fare} 贝币。`);
       finishTurn(state, events, frame);
       return;
     }
   }
-  events.push(`${player.name}${name}，抵达${board[path.at(-1)].name}。`);
+  events.push(`${seatLabel(state)}${name}，抵达${board[path.at(-1)].name}。`);
   moveAlong(state, path, actionId, events, frame);
   arrive(state, events, frame);
 }
@@ -1176,12 +1188,12 @@ function resolveEvent(state, actionId, events, frame) {
   let kind = 'reward';
   if (actionId === 'collect') {
     player.cash += card.payout;
-    receipt = `${player.name}领到 ${card.payout} 贝币。`;
+    receipt = `${seatLabel(state)}领到 ${card.payout} 贝币。`;
   } else {
     player.cash -= card.cost;
     if (player.cash === 0) {
       kind = 'cost';
-      receipt = `${player.name}${card.offer}，支付 ${card.cost} 贝币后现金归零。`;
+      receipt = `${seatLabel(state)}${card.offer}，支付 ${card.cost} 贝币后现金归零。`;
     } else if (card.bonus === 'race') {
       const draw = drawInt(state.seed, 0, 1);
       state.seed = draw.seed;
@@ -1194,7 +1206,7 @@ function resolveEvent(state, actionId, events, frame) {
       }
     } else {
       player[card.bonus] = (player[card.bonus] ?? 0) + card.amount;
-      receipt = `${player.name}${card.offer}，支付 ${card.cost} 贝币。${bonusNames[card.bonus]} ${card.amount} 贝币。`;
+      receipt = `${seatLabel(state)}${card.offer}，支付 ${card.cost} 贝币。${bonusNames[card.bonus]} ${card.amount} 贝币。`;
     }
   }
   events.push(card.title + '。' + receipt);
@@ -1253,7 +1265,7 @@ function takeAction(state, actionId, events, frame) {
       player.inventory.barrier--;
       frame.barrierPlaced = {tile:target,seat:state.current};
       (state.barriers ??= []).push(frame.barrierPlaced);
-      events.push(`${player.name}在${board[target].name}放下路障。`);
+      events.push(`${seatLabel(state)}在${board[target].name}放下路障。`);
       if (target === player.position) {
         state.dice = []; state.diceSeat = null;
         moveAlong(state, [], 'barrier', events, frame);
@@ -1269,10 +1281,10 @@ function takeAction(state, actionId, events, frame) {
       player.cash -= item.price;
       player.inventory ??= {};
       player.inventory[item.id] = (player.inventory[item.id] ?? 0) + 1;
-      events.push(`${player.name}在${tile.name}用 ${item.price} 贝币买了${item.id === 'barrier' ? '一个' : '一枚'}${item.name}。`);
+      events.push(`${seatLabel(state)}在${tile.name}用 ${item.price} 贝币买了${item.id === 'barrier' ? '一个' : '一枚'}${item.name}。`);
       feature(frame, tile, 'supplies', item.name + '入包', events.at(-1));
     } else {
-      events.push(`${player.name}离开了${tile.name}。`);
+      events.push(`${seatLabel(state)}离开了${tile.name}。`);
     }
     finishTurn(state, events, frame);
   } else if (state.phase === 'route') {
@@ -1283,7 +1295,7 @@ function takeAction(state, actionId, events, frame) {
     if (actionId === 'buy') {
       player.cash = purchaseShop(player.cash, tile.price);
       state.shops[tile.id] = { owner: state.current, level: 1 };
-      events.push(`${player.name}花 ${tile.price} 贝币开了${tile.name}。`);
+      events.push(`${seatLabel(state)}花 ${tile.price} 贝币开了${tile.name}。`);
       feature(frame, tile, 'buy', tile.name + '开张', events.at(-1));
     } else if (actionId === 'upgrade') {
       const owned = state.shops[tile.id];
@@ -1291,19 +1303,20 @@ function takeAction(state, actionId, events, frame) {
       const price = player.cash - upgraded.cash;
       player.cash = upgraded.cash;
       owned.level = upgraded.level + 1;
-      events.push(`${player.name}花 ${price} 贝币，把${tile.name}升到 ${owned.level} 级。`);
+      events.push(`${seatLabel(state)}花 ${price} 贝币，把${tile.name}升到 ${owned.level} 级。`);
       feature(frame, tile, 'upgrade', tile.name + '扩建', events.at(-1));
     } else if (actionId === 'buyout') {
       const owned = state.shops[tile.id];
       const seller = state.players[owned.owner];
+      const sellerName = seatLabel(state, owned.owner);
       const price = buyoutPrice(tile, owned.level);
       player.cash -= price;
       seller.cash += price;
       owned.owner = state.current;
-      events.push(`${player.name}支付 ${price} 贝币给${seller.name}，收购了 ${owned.level} 级的${tile.name}。`);
+      events.push(`${seatLabel(state)}支付 ${price} 贝币给${sellerName}，收购了 ${owned.level} 级的${tile.name}。`);
       feature(frame, tile, 'buyout', tile.name + '易主', events.at(-1));
     } else {
-      events.push(`${player.name}保留了现金。`);
+      events.push(`${seatLabel(state)}保留了现金。`);
     }
     finishTurn(state, events, frame);
   }
@@ -1341,7 +1354,8 @@ export function act(previous, actionId) {
   if (noted) {
     const [baseAction, note] = actionId.split('@');
     updatePurchaseTarget(actor, note);
-    events.push(note === 'clear' ? `${actor.name}放下了之前的购地心愿。` : `${actor.name}想买${board[actor.purchaseTarget].name}。`);
+    const name = seatLabel(state);
+    events.push(note === 'clear' ? `${name}放下了之前的购地心愿。` : `${name}想买${board[actor.purchaseTarget].name}。`);
     actionId = baseAction;
   }
   const refreshed = migrateDesk(state, actionId, events, frame);

@@ -96,6 +96,47 @@ test('independent package loads, plays, survives reload, and releases its regist
     assert.equal((await json(api + '?id=' + match.id)).match.finished, true);
   }));
 
+test('按当前人格开桌，同名机器人和已归档的席位各自保留身份', {timeout:60000}, () =>
+  withIsolatedHost(async ({app, root, json}) => {
+    const sessionPath = '/api/session/current';
+    const firstSession = (await json(sessionPath)).id;
+    const catalog = () => json('/plugins/games/catalog');
+    const named = typeof (await catalog()).inviteeName === 'string';
+    const openTable = async expected => {
+      const available = await catalog();
+      if (named) {
+        assert.equal(available.inviteeName, expected);
+        assert.equal((await json(api)).inviteeName, expected);
+      }
+      const {id} = await json(api, {op:'start',gameId,seating:{inviteWhale:true,botCount:1}});
+      const saved = JSON.parse(await readFile(join(root,'plugins/games/data/matches',id+'.json'),'utf8'));
+      const name = named ? expected : '本地 AI';
+      if (named) assert.equal(saved.personaName, name);
+      for (const board of [saved.state,saved.view,saved.moves[0].view]) {
+        assert.deepEqual(board.players.map(p=>[p.role,p.name]), [['human','你'],['whale',name],['bot','阿帆']]);
+      }
+      return id;
+    };
+    const first = await openTable('鲸鲸');
+    const {revision} = await json('/api/model-config');
+    const second = await json('/api/persona/config', {
+      configRevision:revision, name:'阿帆', prompt:'隔离测试人格。', activate:true,
+    });
+    await json(sessionPath, {create:true});
+    const namesake = await openTable('阿帆');
+    await json('/api/persona/config', {
+      ...second.persona, configRevision:second.config.revision, name:'海星', activate:true,
+    });
+    if (named) assert.equal((await json(api)).inviteeName, '海星');
+    await app.runtime.action('games','reload');
+    const replay = async id => (await json(api+'?id='+id)).match;
+    assert.deepEqual((await replay(namesake)).view.players.map(p=>p.name), ['你',named ? '阿帆' : '本地 AI','阿帆']);
+    await json(sessionPath, {create:true});
+    await openTable('海星');
+    await json(sessionPath, {id:firstSession});
+    assert.equal((await replay(first)).moves[0].view.players[1].name, named ? '鲸鲸' : '本地 AI');
+  }));
+
 test('旧局保留原游戏身份与快照，新游戏只接管自己的对局', {timeout:120000}, () =>
   withIsolatedHost(async ({app, root, json}) => {
     const sessionPath = '/api/session/current';

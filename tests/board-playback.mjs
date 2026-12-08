@@ -186,7 +186,7 @@ test('四席连续掷骰、购铺与付租按实步播放，镜头可暂停跟�
 
 test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍可查看两句拟声', {timeout:55000}, () =>
   withIsolatedHost(async ({origin,json}) => {
-    const initial = newGame({inviteWhale:true,botCount:1},6);
+    const initial = newGame({inviteWhale:true,personaName:'蓝潮',botCount:1},6);
     initial.current = 1;
     initial.players[1].cash = 2;
     initial.shops[5] = {owner:2,level:1};
@@ -223,7 +223,7 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
       await card.waitFor({timeout:12000});
       assert.deepEqual(await card.locator('.wb-call-line').evaluateAll(lines => lines.map(el => [el.dataset.seat,el.dataset.mood])),
         [['1','alarm'],['2','gain']]);
-      assert.match(await card.innerText(),/鲸鲸[\s\S]*呜——呜！[\s\S]*阿帆[\s\S]*啾啾！/);
+      assert.match(await card.innerText(),/蓝潮[\s\S]*呜——呜！[\s\S]*阿帆[\s\S]*啾啾！/);
       const a = await card.boundingBox();
       assert.equal(await page.locator('#my-cash').innerText(),'320','鲸鲸出局时顶部仍显示玩家现金');
       assert.equal(await page.locator('#my-location').innerText(),'我在鲸湾码头');
@@ -271,7 +271,7 @@ test('静音全屏时鲸鲸付租、机器人收租各有字幕，退场后仍�
 
 test('全屏逐条展示鲸鲸的桌聊原话，长发言可在一张卡片上连续阅读', {timeout:55000}, () =>
   withIsolatedHost(async ({origin,json}) => {
-    const state = newGame({inviteWhale:true,botCount:1},6);
+    const state = newGame({inviteWhale:true,personaName:'蓝潮',botCount:1},6);
     state.round=4;
     state.current=1;
     state.players[1].position=5;
@@ -322,7 +322,7 @@ test('全屏逐条展示鲸鲸的桌聊原话，长发言可在一张卡片上�
       const firstCard=speaking(firstSeq);
       await firstCard.waitFor();
       assert.equal(await firstCard.locator('.wb-speech-text').innerText(),first);
-      assert.equal(await firstCard.locator('.wb-speech-author b').innerText(),'鲸鲸');
+      assert.equal(await firstCard.locator('.wb-speech-author b').innerText(),'蓝潮');
       const box=await firstCard.boundingBox();
       assert.ok(box.width>=300);
       assert.ok(await firstCard.locator('.wb-speech-text').evaluate(el=>parseFloat(getComputedStyle(el).fontSize)>=20));

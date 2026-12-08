@@ -1,5 +1,5 @@
 /*! Copyright (c) 2026 iinukami and contributors. SPDX-License-Identifier: AGPL-3.0-only */
-import { bot, modelActions, modelView, resolveTurnPlan, turnPlanSpec, view } from './engine.mjs';
+import { bot, modelActions, modelView, resolveTurnPlan, seatLabel, turnPlanSpec, view } from './engine.mjs';
 
 function farewellAfter(before, after) {
   const seat = after.players.findIndex(player => player.role === 'whale');
@@ -53,7 +53,7 @@ export function farewellTurns(setup) {
     speechTurn(desk, {seat}) {
       const turn = desk.farewell;
       if (!turn || turn.seat !== seat) return null;
-      const name = i => desk.players[i].name;
+      const name = i => seatLabel(desk, i);
       const result = {};
       if (turn.eliminatedSeats.length) result.本步出局 = turn.eliminatedSeats.map(name);
       if (turn.ending === 'finished') {

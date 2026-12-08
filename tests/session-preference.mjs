@@ -19,7 +19,7 @@ test('首次开桌和再开一桌都继承大厅的上下文设置，游戏只�
       await lobby.goto(origin + '/plugins/games/lobby#settings');
       const game = await context.newPage();
       const form = game.locator('#start-form');
-      const invite = form.getByLabel('邀请鲸鲸同桌');
+      const invite = form.locator('#invite-whale');
       const contextChoice = /带回会话|局后|感想|上下文|仅本桌|只带本桌|全量/;
       const initial = (await json(api)).settings;
       const hasArchiveModes = Object.hasOwn(initial, 'contextMode');
@@ -122,4 +122,72 @@ test('首次开桌和再开一桌都继承大厅的上下文设置，游戏只�
     } finally {
       await browser.close();
     }
+  }));
+
+test('邀请和重开使用当前人格名，同名席位和旧桌棋子仍能区分', {timeout:75000}, () =>
+  withIsolatedHost(async ({app, origin, json}) => {
+    const browser = await chromium.launch({headless:true, executablePath:process.env.WHALELIFE_CHROMIUM});
+    try {
+      const context = await browser.newContext({locale:'zh-CN', viewport:{width:1440,height:900}});
+      assert.ok((await context.request.post(origin + '/api/login', {data:{}})).ok());
+      const page = await context.newPage();
+      const form = page.locator('#start-form');
+      const statusUrl = origin + api;
+      const status = await json(api);
+      const legacy = {...status};
+      delete legacy.inviteeName;
+      await page.route(statusUrl, route => route.fulfill({json:legacy}));
+      await page.goto(origin + table);
+      await form.locator('#start:not(:disabled)').waitFor();
+      await form.getByLabel('邀请本地 AI同桌', {exact:true}).waitFor({state:'attached'});
+      await form.getByRole('button', {name:'本地 AI的棋子', exact:true}).waitFor();
+      legacy.inviteeName = '你';
+      await form.getByRole('button', {name:'你（受邀 AI）的棋子', exact:true}).click();
+      await form.getByRole('group', {name:'给你（受邀 AI）选棋子', exact:true}).waitFor();
+      assert.equal(await form.getByRole('button', {name:'你的棋子', exact:true}).count(), 1);
+      await page.unroute(statusUrl);
+      if (typeof status.inviteeName !== 'string') {
+        await page.reload();
+        await form.getByRole('button', {name:'本地 AI的棋子', exact:true}).waitFor();
+        return;
+      }
+
+      const config = await json('/api/model-config');
+      // Use a real persona whose name is also the first local bot's name.
+      const created = await json('/api/persona/config', {configRevision:config.revision, name:'阿帆',
+        model:'mock', prompt:'你是隔离测试的海港店主。', activate:true});
+      assert.equal((await json(api)).inviteeName, '阿帆');
+      await json(api, {op:'settings', contextMode:'off'});
+      await page.reload();
+      await form.getByLabel('邀请阿帆同桌', {exact:true}).setChecked(true);
+      await form.getByRole('button', {name:'阿帆的棋子', exact:true}).click();
+      await form.getByRole('group', {name:'给阿帆选棋子', exact:true}).waitFor();
+      await form.getByLabel('机器人店主').selectOption('1');
+      await form.getByRole('button', {name:'开一桌'}).click();
+      const roster = page.locator('#players .wb-seat-name');
+      await roster.nth(2).waitFor();
+      assert.deepEqual(await roster.allTextContents(), ['你','阿帆','阿帆']);
+      const locate = page.locator('#game-board .wb-locate');
+      assert.match(await locate.locator('option[value="player-1"]').textContent(), /阿帆.*受邀 AI/);
+      assert.match(await locate.locator('option[value="player-2"]').textContent(), /阿帆.*机器人/);
+      const oldId = (await json(api)).active.id;
+
+      await json('/api/persona/config', {...created.persona, name:'溪梨', configRevision:created.config.revision, activate:false});
+      assert.equal((await json(api)).inviteeName, '溪梨');
+      await page.reload();
+      await page.locator('#change-pawns').click();
+      const dialog = page.locator('#desk-dialog');
+      await dialog.getByRole('button', {name:'阿帆的棋子', exact:true}).waitFor();
+      await page.locator('#close-dialog').click();
+      assert.deepEqual(await roster.allTextContents(), ['你','阿帆','阿帆']);
+      await page.getByRole('button', {name:'重新开局', exact:true}).click();
+      await form.getByLabel('邀请溪梨同桌', {exact:true}).waitFor({state:'attached'});
+      await form.getByRole('button', {name:'溪梨的棋子', exact:true}).waitFor();
+      app.llm.chat = async () => ({text:'码头再见。', usage:{}, toolCalls:[]});
+      await form.getByRole('button', {name:'结束本局并开新局'}).click();
+      await roster.filter({hasText:'溪梨'}).waitFor();
+      assert.deepEqual(await roster.allTextContents(), ['你','溪梨','阿帆']);
+      const archived = (await json(api + '?id=' + oldId)).match;
+      assert.deepEqual(archived.view.players.map(player => player.name), ['你','阿帆','阿帆']);
+    } finally { await browser.close(); }
   }));

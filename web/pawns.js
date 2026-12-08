@@ -195,8 +195,9 @@ function element(tag, className, label) {
   return node;
 }
 
-export function mountPawnPicker(root, { match = null } = {}) {
-  let key = tableKey(match);
+export function mountPawnPicker(root) {
+  let key = '';
+  let personaName = '本地 AI';
   let role = 'human';
   root.dataset.pawnPicker = '';
   const shell = element('section', 'pawn-picker');
@@ -207,20 +208,19 @@ export function mountPawnPicker(root, { match = null } = {}) {
   seats.setAttribute('aria-label', '选择要设置的角色');
   const seatNodes = {};
   for (const id of ['human', 'whale']) {
-    const name = id === 'human' ? '你的棋子' : '鲸鲸的棋子';
     const tab = element('button', 'pawn-picker-seat');
     tab.type = 'button';
     tab.dataset.pawnRole = id;
-    tab.setAttribute('aria-label', name);
     const text = element('span', 'pawn-picker-seat-text');
+    const label = element('small');
     const current = element('strong', 'pawn-picker-current');
-    text.append(element('small', '', name), current);
+    text.append(label, current);
     tab.append(element('span', 'pawn-picker-portrait'), text);
     tab.addEventListener('click', () => {
       role = id;
       update();
     });
-    seatNodes[id] = { tab, current };
+    seatNodes[id] = { tab, label, current };
     seats.append(tab);
   }
   const rack = element('div', 'pawn-picker-rack');
@@ -248,8 +248,14 @@ export function mountPawnPicker(root, { match = null } = {}) {
 
   function update() {
     const pair = readPair(key);
+    const owners = { human:'你', whale:personaName === '你' ? '你（受邀 AI）' : personaName };
     for (const id of ['human', 'whale']) {
-      const { tab, current } = seatNodes[id];
+      const { tab, label, current } = seatNodes[id];
+      const title = owners[id] + '的棋子';
+      if (label.textContent !== title) {
+        label.textContent = title;
+        tab.setAttribute('aria-label', title);
+      }
       const piece = pieces.get(pair[id]);
       tab.setAttribute('aria-pressed', String(id === role));
       if (current.textContent !== piece.name) {
@@ -257,24 +263,25 @@ export function mountPawnPicker(root, { match = null } = {}) {
         current.textContent = piece.name;
       }
     }
-    const owner = role === 'human' ? '你' : '鲸鲸';
-    const other = role === 'human' ? '鲸鲸' : '你';
+    const other = role === 'human' ? 'whale' : 'human';
+    const owner = owners[role];
     rack.setAttribute('aria-label', '给' + owner + '选棋子');
     for (const option of options) {
       const chosen = option.dataset.pawnOption;
       option.setAttribute('aria-pressed', String(chosen === pair[role]));
-      const hint = chosen === pair[role === 'human' ? 'whale' : 'human'] ? '（与' + other + '交换）' : '';
+      const hint = chosen === pair[other] ? '（与' + owners[other] + '交换）' : '';
       option.title = '给' + owner + '选' + pieces.get(chosen).name + hint;
     }
   }
   mountedPickers.set(root, { key:() => key, update });
   update();
   return {
-    setMatch(value) {
+    setMatch(value, name) {
       const next = tableKey(value);
-      if (next === key) return;
+      if (next === key && name === personaName) return;
+      if (next !== key) role = 'human';
       key = next;
-      role = 'human';
+      personaName = name;
       update();
     },
   };

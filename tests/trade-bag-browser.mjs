@@ -52,7 +52,7 @@ test('从背包指定六步到集市，在落地之后买一枚遥控骰', {time
   }));
 
 async function seatAtFrontage({ app, root, json }) {
-  const state = newGame({inviteWhale:true, botCount:0}, 6);
+  const state = newGame({inviteWhale:true, personaName:'蓝潮', botCount:0}, 6);
   state.round = 4;
   state.players[0].position = 23;
   state.players[1].position = 5;
@@ -131,7 +131,7 @@ test('中央掷骰、遥控骰、连铺收租和收购即时展示', {timeout:80
       assert.ok(await chain.isVisible());
       assert.match(await chain.innerText(), /2铺合租\s*34/);
       assert.equal(await firstShop.getAttribute('data-owner-seat'), '1');
-      assert.match(await secondShop.locator('.wb-owner').innerText(), /鲸鲸.*2级/);
+      assert.match(await secondShop.locator('.wb-owner').innerText(), /蓝潮.*2级/);
       const facade = secondShop.locator('canvas.wb-storefront');
       const beforeSale = await facade.evaluate(canvas => canvas.toDataURL());
       assert.notEqual(beforeSale, await firstShop.locator('canvas.wb-storefront').evaluate(canvas => canvas.toDataURL()));
@@ -163,7 +163,7 @@ test('中央掷骰、遥控骰、连铺收租和收购即时展示', {timeout:80
         '经过第一家店时，名册不能提前显示终点租金');
       const arrival = journey.find(f => f.phase === 'land' && f.tile === 2);
       assert.deepEqual(arrival.cash, [361,354], '抵达时应同时向双方记入整段租金');
-      assert.deepEqual(arrival.receipts, [['0','out','你 −34'],['1','in','鲸鲸 ＋34呜唔～']]);
+      assert.deepEqual(arrival.receipts, [['0','out','你 −34'],['1','in','蓝潮 ＋34呜唔～']]);
       assert.equal(arrival.mine, false);
       const rentText = journey.find(f => f.phase === 'event').text;
       assert.match(rentText, /34/);
@@ -179,7 +179,7 @@ test('中央掷骰、遥控骰、连铺收租和收购即时展示', {timeout:80
       const sale = await page.evaluate(() => window.tradeFrames.find(f => f.seq === 2 && f.phase === 'event'));
       assert.deepEqual(sale.cash, [159,556]);
       assert.deepEqual(sale.properties, ['1 铺','1 铺'], '交割时双方名下的铺数随地图一起更新');
-      assert.deepEqual(sale.receipts, [['0','out','你 −202'],['1','in','鲸鲸 ＋202呜唔～']]);
+      assert.deepEqual(sale.receipts, [['0','out','你 −202'],['1','in','蓝潮 ＋202呜唔～']]);
       assert.equal(sale.mine, true, '地块应在收购款交割时就换上我的店招');
       assert.equal(await secondShop.getAttribute('data-owner-seat'), '0');
       assert.equal(await secondShop.getAttribute('data-level'), '2');

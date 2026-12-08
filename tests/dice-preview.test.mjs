@@ -8,7 +8,7 @@ import { act, modelView, newGame, view } from '../src/engine.mjs';
 import { rollDice } from '../src/forge/rules.mjs';
 
 function whaleAt(position, cash, round = 1) {
-  const state = newGame({inviteWhale:true,botCount:1}, 1);
+  const state = newGame({inviteWhale:true,botCount:1,personaName:'你'}, 1);
   state.current = 1;
   state.round = round;
   Object.assign(state.players[1], {position,cash});
@@ -206,7 +206,7 @@ test('本席有无券均标明持有人，渡船、夜市领款及补骰由同�
     state.players[1].marketBonus = bonus;
     const desk = view(state), summary = modelView(desk);
     assert.deepEqual(summary.席况[0].at(-1),{'0号玩家':{'下次出摊加收':152}});
-    assert.deepEqual(summary.席况[1].at(-1),{'1号鲸鲸（本席）':bonus ? {'下次出摊加收':bonus} : '无券'});
+    assert.deepEqual(summary.席况[1].at(-1),{'1号你（本席）':bonus ? {'下次出摊加收':bonus} : '无券'});
     assert.deepEqual(summary.席况[2].at(-1),{'2号阿帆':{'可抵店费':68}});
     const atFork = act(state,'use-compass-4').state;
     const landing = act(atFork,'ferry').state;
